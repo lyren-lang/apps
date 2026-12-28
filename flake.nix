@@ -28,7 +28,7 @@
           pkgs = lyren.inputs.nixpkgs.legacyPackages.${system};
           darwin = pkgs.stdenv.hostPlatform.isDarwin;
           compiler = lyren.packages.${system}.lyren;
-          version = "0.0.26";
+          version = (builtins.fromJSON (builtins.readFile ./bench/toolchain.json)).blood_compiler;
           platform = if darwin then "macos-arm64" else "linux-x86_64";
           archive = pkgs.fetchurl {
             url = "https://github.com/anomalyco/blood/releases/download/v${version}/blood-${version}-${platform}.tar.gz";
@@ -49,6 +49,7 @@
                 mkdir -p "$out"
                 tar -xzf ${archive} -C "$out"
                 test -x "$out/blood"
+                ${lib.optionalString (!darwin) ''autoPatchelf -- "$out"''}
               '';
           linker = pkgs.runCommand "blood-linker" { } ''
             mkdir -p "$out/bin"
@@ -85,7 +86,6 @@
               export PATH=${toolchain}
               export LYREN_APPS_REV=${self.rev or "dirty"}
               export LYREN_APPS_RIVALS=${rivals}
-              export BLOOD_VERSION=${version}
               export BLOOD_SOURCE=${blood-src}
               export BLOOD=${blood}/blood
               export LYR=${compiler}/bin/lyr

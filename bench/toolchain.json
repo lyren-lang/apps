@@ -1,0 +1,5 @@
+{
+  "blood_compiler": "0.0.26",
+  "blood_build": ["build", "--release"],
+  "lyren_build": ["build"]
+}

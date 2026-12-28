@@ -72,29 +72,19 @@ def measure(case, root, binaries, expected, runs, warmups):
             role: [exe.name, *case.argv(role)] for role, exe in binaries.items()
         },
         "output": expected,
-        "excluded": {},
         "rounds": [],
         "timings": {},
     }
-    active = {}
     for role, exe in binaries.items():
         _, key = execute(case, root, exe, role)
         if key != expected:
-            # GNU du includes each directory's own st_size. Blood counts the leaves.
-            if case.tool == "du" and role == "rival":
-                row["excluded"][role] = {
-                    "reason": "different apparent size",
-                    "output": key,
-                }
-                continue
             raise ValueError(f"{case.name} {role} returned {key}, expected {expected}")
-        active[role] = exe
 
     if not runs:
         return row
-    samples = {key: [] for key in active}
+    samples = {key: [] for key in binaries}
     for i in range(-warmups, runs):
-        order = list(active)
+        order = list(binaries)
         shift = (i // 2) % len(order)
         order = order[shift:] + order[:shift]
         if i % 2:
@@ -102,7 +92,7 @@ def measure(case, root, binaries, expected, runs, warmups):
         if i >= 0:
             row["rounds"].append(order)
         for role in order:
-            elapsed, key = execute(case, root, active[role], role)
+            elapsed, key = execute(case, root, binaries[role], role)
             if key != expected:
                 raise ValueError(
                     f"{case.name} {role} changed output in round {i}: {key}"

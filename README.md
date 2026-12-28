@@ -63,7 +63,7 @@ Use [Run workflow](https://github.com/x-ryoppippi/lyren-apps/actions/workflows/b
 1. [Generate](bench/corpus.py) Blood's `cli-suite-corpus-v3` and check the [manifest](bench/corpus.json) before and after the suite. It covers eight files and the names and contents of 10,000 files in the directory tree.
 2. Run the [commands](bench/cases.py) with `LC_ALL=C`, a single worker and the Blood grep cache disabled. Require the expected exit status, empty stderr and the [pinned output](bench/expected.json) from the reference Blood apps. The unified diff returns 1 when files differ. Directory listings use sorted, length-prefixed lines to allow traversal order to vary while retaining duplicates and final newlines.
 3. [Time](bench/measure.py) process creation through exit, including reading the input and writing stdout to a temporary file. Hashing, warm-ups, compilation and generating inputs are outside the timed samples. Rotate and reverse the execution order between rounds. Check output again after every warm-up and sample.
-4. Show every measured case, including slower results. If GNU du includes directory entries in its apparent byte count and differs from Blood, keep the difference in the report and exclude its timing. The Lyren and Blood outputs must always match.
+4. Show every measured case, including slower results. Lyren, Blood and the reference command must all match. Any discrepancy fails the run.
 
 The scope is the single-worker CLI suite. Multi-worker grep and allocated blocks (`du -sk`) need capabilities outside the current ports. These tools implement the documented subsets of their respective command languages.
 

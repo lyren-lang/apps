@@ -6,19 +6,19 @@ import re
 from html import escape
 from pathlib import Path
 
+from build import PROJECT, TOOLCHAIN
 from cases import CASES
 from corpus import MANIFEST
 from measure import ENV, summary
 
-ROOT = Path(__file__).resolve().parents[1]
 HOSTS = {"linux-x86_64": ("Linux", "x86_64"), "darwin-arm64": ("Darwin", "arm64")}
 COLOURS = {"lyren": "#0369a1", "blood": "#be3a50", "rival": "#6b7280"}
 
 
 def validate(data, platform, revision, candidate=None):
     host = data["host"]
-    nodes = json.loads((ROOT / "flake.lock").read_text())["nodes"]
-    expected = json.loads((ROOT / "bench" / "expected.json").read_text())
+    nodes = json.loads((PROJECT / "flake.lock").read_text())["nodes"]
+    expected = json.loads((PROJECT / "bench" / "expected.json").read_text())
     if (host["system"], host["machine"]) != HOSTS[platform]:
         raise ValueError(f"Wrong host for {platform}")
     if (
@@ -27,6 +27,7 @@ def validate(data, platform, revision, candidate=None):
         or data["candidate"] != candidate
         or data["corpus"] != MANIFEST
         or data["env"] != ENV
+        or any(data.get(k) != value for k, value in TOOLCHAIN.items())
         or data["lyren"]
         != nodes["lyren"]["locked"]["url"].split("/")[-1].removesuffix(".tar.gz")
         or data["blood_apps"] != nodes["blood-src"]["locked"]["url"].split("/")[-1]
@@ -63,14 +64,6 @@ def validate(data, platform, revision, candidate=None):
                 or binary["bytes"] <= 0
             ):
                 raise ValueError(f"Missing binary identity for {exe}")
-        if row["excluded"]:
-            if (
-                case.tool != "du"
-                or set(row["excluded"]) != {"rival"}
-                or row["excluded"]["rival"]["output"] == row["output"]
-            ):
-                raise ValueError(f"Unexpected exclusion for {case.name}")
-            del roles["rival"]
         if (
             row["timings"].keys() != roles.keys()
             or len(row["rounds"]) != data["runs"]
@@ -115,12 +108,11 @@ def table(data):
     for row in data["cases"]:
         timings = row["timings"]
 
-        rival = time_cell(timings["rival"]) if "rival" in timings else "excluded"
         cells = [
             f"`{row['tool']}/{row['name']}`",
             time_cell(timings["lyren"]),
             time_cell(timings["blood"]),
-            f"{row['rival']} {rival}",
+            f"{row['rival']} {time_cell(timings['rival'])}",
             f"{ms(timings['blood']) / ms(timings['lyren']):.2f}×",
         ]
         if data["candidate"]:
@@ -132,7 +124,7 @@ def table(data):
             )
         yield " | ".join(cells)
     yield ""
-    yield "Ratios above 1 favour the denominator. A different apparent size excludes GNU du."
+    yield "Ratios above 1 favour the denominator."
 
 
 def svg(data):
@@ -185,11 +177,9 @@ def svg(data):
         yield label(24, y + 30, row["tool"], 'font-weight="700"')
         yield label(79, y + 30, row["name"])
         for j, (role, colour) in enumerate(COLOURS.items()):
-            value = "—"
-            if role in timings:
-                width = 333 * ms(timings[role]) / maximum
-                yield f'<rect x="252" y="{y + 9 + 11 * j}" width="{width:.2f}" height="8" rx="2" fill="{colour}"/>'
-                value = f"{ms(timings[role]):.3f}"
+            width = 333 * ms(timings[role]) / maximum
+            yield f'<rect x="252" y="{y + 9 + 11 * j}" width="{width:.2f}" height="8" rx="2" fill="{colour}"/>'
+            value = f"{ms(timings[role]):.3f}"
             yield label(
                 (677, 774, 880)[j],
                 y + 30,
@@ -200,7 +190,7 @@ def svg(data):
     yield label(
         24,
         height - 16,
-        "—  Different apparent size. Raw samples, commands and median absolute deviations are in the JSON report.",
+        "Raw samples, commands and median absolute deviations are in the JSON report.",
     )
     yield "</g></svg>"
 

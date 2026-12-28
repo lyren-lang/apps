@@ -9,10 +9,11 @@ from pathlib import Path
 from unittest.mock import patch
 from xml.etree import ElementTree
 
+from build import PROJECT, TOOLCHAIN, inventory
 from cases import CASES
 from corpus import MANIFEST
 from measure import ENV, execute, measure, output_key, summary
-from render import ROOT, svg, table, validate
+from render import svg, table, validate
 
 
 def fingerprint(data, sorted_lines=True):
@@ -63,21 +64,30 @@ class Comparison(unittest.TestCase):
         ):
             measure(CASES[0], None, bins(CASES[0]), good[1], 6, 1)
 
-    def test_du_exclusion_is_limited_to_the_reference(self):
-        case = next(c for c in CASES if c.tool == "du")
-        for different in ("rival", "lyren", "blood"):
+    def test_du_requires_full_matching_output_from_every_role(self):
+        for case in (c for c in CASES if c.tool == "du"):
+            good = b"3\ttree\n" if not case.sorted_lines else b"3\ttree/sub\n3\ttree\n"
+            expected = fingerprint(good, case.sorted_lines)
+            for bad in (b"", b"3\ttree/sub\n", b"4\ttree\n", b"garbage\n"):
+                wrong = fingerprint(bad, case.sorted_lines)
+                for role in bins(case):
+                    outputs = [
+                        (50, wrong if k == role else expected) for k in bins(case)
+                    ]
+                    with (
+                        patch("measure.execute", side_effect=outputs),
+                        self.assertRaisesRegex(ValueError, f"{role} returned"),
+                    ):
+                        measure(case, None, bins(case), expected, 6, 1)
 
-            def execute_case(_case, _root, _exe, role, different=different):
-                return (50, 2 if role == different else 1)
-
-            with patch("measure.execute", side_effect=execute_case):
-                if different == "rival":
-                    row = measure(case, None, bins(case), 1, 6, 1)
-                    self.assertEqual(set(row["excluded"]), {"rival"})
-                    self.assertEqual(set(row["timings"]), {"blood", "lyren"})
-                else:
-                    with self.assertRaises(ValueError):
-                        measure(case, None, bins(case), 1, 6, 1)
+    def test_vendor_links_are_not_input_files(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "apps").mkdir()
+            (root / "outside").mkdir()
+            (root / "apps" / "extra").symlink_to(root / "outside")
+            with self.assertRaises(ValueError):
+                inventory(root / "apps")
 
     def test_balanced_order_and_raw_mad(self):
         self.assertEqual(summary([10, 11, 14, 101])["mad_ns"], 2)
@@ -90,8 +100,8 @@ class Comparison(unittest.TestCase):
 
 
 def fixture():
-    nodes = json.loads((ROOT / "flake.lock").read_text())["nodes"]
-    expected = json.loads((ROOT / "bench" / "expected.json").read_text())
+    nodes = json.loads((PROJECT / "flake.lock").read_text())["nodes"]
+    expected = json.loads((PROJECT / "bench" / "expected.json").read_text())
     rows = []
     executables = {}
     for case in CASES:
@@ -107,7 +117,7 @@ def fixture():
         "host": {"system": "Linux", "machine": "x86_64", "cpu": "A & B"},
         "lyren": nodes["lyren"]["locked"]["url"].split("/")[-1].removesuffix(".tar.gz"),
         "blood_apps": nodes["blood-src"]["locked"]["url"].split("/")[-1],
-        "blood_compiler": "0.0.26",
+        **TOOLCHAIN,
         "runs": 6,
         "warmups": 1,
         "env": ENV,
@@ -137,6 +147,10 @@ class Publication(unittest.TestCase):
 
     def test_incomplete_or_inconsistent_result(self):
         for change in (
+            lambda r: r.update(blood_compiler="unknown"),
+            lambda r: r.update(blood_build=["build"]),
+            lambda r: r.pop("lyren_build"),
+            lambda r: r["cases"][3]["timings"].pop("rival"),
             lambda r: r["cases"].pop(),
             lambda r: r["cases"][0]["timings"]["lyren"].update(median_ns=1),
             lambda r: r["cases"][1]["timings"].pop("blood"),

@@ -12,7 +12,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import corpus
-from build import PROJECT, blood_bins, lyren_bins, tests
+from build import PROJECT, TOOLCHAIN, blood_bins, lyren_bins, tests
 from cases import CASES, TOOLS
 from measure import ENV, measure
 
@@ -42,9 +42,7 @@ def provenance(options):
         "lyren": lyren,
         "candidate": options.compare_revision,
         "blood_apps": blood,
-        "blood_compiler": os.environ["BLOOD_VERSION"],
-        "lyren_build": ["build"],
-        "blood_build": ["build", "--release"],
+        **TOOLCHAIN,
         "clang": version(["clang", "--version"]),
         "host": {
             "system": platform.system(),
@@ -91,8 +89,6 @@ def compare(work, options, groups, cases):
             case, root, binaries, expected[case.name], options.runs, options.warmups
         )
         report["cases"].append(row)
-        for role, why in row["excluded"].items():
-            print(f"  {role} excluded: {why['reason']}")
         for role, stats in row["timings"].items():
             print(f"  {role}: {stats['median_ns'] / 1e6:.3f} ms")
     corpus.verify(root)
