@@ -1,0 +1,30 @@
+# lawk
+
+Run one record rule and an optional END rule over a file or standard input.
+Omit the file or use `-` for stdin.
+
+```sh
+lawk -F '\t' '{bytes += $3} END {printf "%.0f\n", bytes}' rows.tsv
+lawk -F, 'NR > 1 && $5 == 500 {errors++} END {print errors}' rows.csv
+lawk '$2 >= 10 {print $1}' < scores
+```
+
+Records end at LF or EOF. The default separator and `-F ' '` fold runs of
+spaces and tabs. Other separators are one literal byte or `\t` and preserve
+empty fields. Both `-F,` and `-F ,` work. CSV quoting and regexes are unsupported.
+
+- Compare signed decimal integers, `NR` (one-based record number) and fields
+  with `== != < <= > >=`. Join comparisons with `&&` in evaluation order.
+- Use one statement per block. Accumulate with `name++` or `name += operand`.
+  The one accumulator starts numerically at zero and prints as empty until set.
+- `print` emits the record, or one operand followed by LF. `$0` is the whole
+  record. Fields retain their original bytes and missing fields print as empty.
+  `printf` takes one numeric operand and a double-quoted `%d` or `%.0f` format
+  with an optional trailing `\n`. END accepts either output statement and sees
+  the final record. END can also run alone.
+
+Numeric field conversion reads a signed integer prefix, defaulting to zero.
+Fractions and exponents are outside this subset. Input magnitudes must fit
+in 63 bits. Addition checks signed 64-bit overflow. Input is buffered in a
+64 MiB arena including vector growth. Syntax, range, allocation and I/O errors
+return status 2. There is no BEGIN block, string expression or multi-file mode.

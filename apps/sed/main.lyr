@@ -1,0 +1,521 @@
+let env.core.(
+  array.(slice, vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut, ref),
+  num.(u8, u32),
+  option.(none, some),
+  result.(err, ok, result),
+  text.(bytes, str, string),
+)
+let env.std.(
+  fs,
+  host.(
+    argument, print, exit, success, failure, warn, write_output, read_input_into,
+    io_error, reason, missing, directory
+  ),
+  text, vec,
+)
+
+let desk    := arena 33554432
+
+let pattern := (
+  prefix  : string,
+  low     : u8,
+  high    : u8,
+  capture : bool
+)
+
+let command := (
+  first       : u32,
+  last        : u32,
+  address     : string,
+  op          : u8,
+  needle      : pattern,
+  replacement : string,
+  global      : bool,
+)
+
+let octet : bytes -> u32 -> u8 :=
+  | data i when i < slice.len data -> data[i]
+  | _ _ -> 0
+
+let span : bytes -> u32 -> u32 -> bytes :=
+  | data i j when i ≤ j ∧ j ≤ slice.len data -> data[i..j]
+  | data _ _ -> data[0..0]
+
+let part : bytes -> u32 -> u32 -> string :=
+  | data i j -> match str.from_utf8 (span data i j) with
+    | ok s  -> "${s}"
+    | err _ -> ""
+
+let next_byte : bytes -> u32 -> u8 -> u32 :=
+  | data i mark when i < slice.len data -> (
+    match data[i] with
+      | c when c = mark -> i
+      | _               -> next_byte data (i + 1) mark
+  )
+  | data _ _ -> slice.len data
+
+let decimal : bytes -> u32 -> u32 -> (u32, u32) / diverge :=
+  | data i n -> match octet data i with
+    | c when 48 ≤ c ∧ c ≤ 57 -> (
+      match n with
+        | k when 429496729 < k ∨ ((k = 429496729) ∧ 53 < c) -> (0, i + 1)
+        | _ -> decimal data (i + 1) (10 * n + (u32 c - 48))
+    )
+    | _                      -> (n, i)
+
+let literal : bytes -> u32 -> bool -> bool :=
+  | data i extended when i < slice.len data -> (
+    match data[i] with
+      | 46 -> false
+      | 42 -> false
+      | 91 -> false
+      | 94 -> false
+      | 36 -> false
+      | 92 -> false
+      | c
+        when (extended = true)
+          ∧ ((c = 40) ∨ (c = 41) ∨ (c = 43) ∨ (c = 63) ∨ (c = 123) ∨ (c = 124)) -> false
+      | _ -> literal data (i + 1) extended
+  )
+  | _ _ _ -> true
+
+let compile : bytes -> bool -> result pattern string :=
+  | data extended -> (
+    let n := slice.len data;
+    let i := next_byte data 0 40;
+    match literal data 0 extended with
+      | true when 0 < n ->
+        ok (pattern (prefix := part data 0 n, low := 0, high := 0, capture := false))
+      | _
+        when (extended = true)
+          ∧ (i + 8 = n)
+          ∧ (octet data (i + 1) = 91)
+          ∧ (octet data (i + 3) = 45)
+          ∧ (octet data (i + 5) = 93)
+          ∧ (octet data (i + 6) = 43)
+          ∧ (octet data (i + 7) = 41) -> (
+            let a := octet data (i + 2);
+            let b := octet data (i + 4);
+            match literal (span data 0 i) 0 extended with
+              | true when a ≤ b ∧ b < 128 ->
+                ok (
+                  pattern (
+                    prefix  := part data 0 i,
+                    low     := a,
+                    high    := b,
+                    capture := true
+                  )
+                )
+              | _                         -> err "unsupported class or prefix"
+          )
+      | _ -> err "unsupported or empty pattern"
+  )
+
+let validate : bytes -> u32 -> bool -> result () string / diverge :=
+  | data i capture when i < slice.len data -> (
+    match data[i] with
+      | 92 -> (
+        match octet data (i + 1) with
+          | c when (c = 92) ∨ (c = 38) ∨ ((c = 49) ∧ (capture = true)) ->
+            validate data (i + 2) capture
+          | c when 49 ≤ c ∧ c ≤ 57 -> err "invalid reference on `s' command's RHS"
+          | _                      -> err "unsupported replacement escape"
+      )
+      | _  -> validate data (i + 1) capture
+  )
+  | _ _ _ -> ok ()
+
+let is_global : u32 -> u32 -> bool :=
+  | i n when i + 1 < n -> true
+  | _ _                -> false
+
+let parse_op :
+  bytes -> u32 -> bool -> u32 -> u32 -> string -> result command string / diverge :=
+  | data i extended first last address -> (
+    let n  := slice.len data;
+    let op := octet data i;
+    match op with
+      | c when (c = 100) ∨ (c = 112) -> (
+        match i + 1 with
+          | end when end = n ->
+            ok (
+              command (
+                first   := first,
+                last    := last,
+                address := address,
+                op      := op,
+                needle := pattern (prefix := "", low := 0, high := 0, capture := false),
+                replacement := "",
+                global      := false
+              )
+            )
+          | _                -> err "extra characters after command"
+      )
+      | 115 -> (
+        let delim := octet data (i + 1);
+        let mid   := next_byte data (i   + 2) delim;
+        let end   := next_byte data (mid + 1) delim;
+        match end with
+          | k when k = n -> err "unterminated `s' command"
+          | _ when (delim = 92) ∨ 127 < delim -> err "unsupported delimiter"
+          | _
+            when end + 1 < n ∧ (
+              (end + 2 < n)
+                ∨ (octet data (end + 1) < 103)
+                ∨ (103 < octet data (end + 1))
+            ) -> err "unknown option to `s'"
+          | _ -> match compile (span data (i + 2) mid) extended with
+            | err message -> err message
+            | ok pat -> match validate (span data (mid + 1) end) 0 pat.capture with
+              | err message -> err message
+              | ok _ ->
+                ok (
+                  command (
+                    first       := first,
+                    last        := last,
+                    address     := address,
+                    op          := op,
+                    needle      := pat,
+                    replacement := part data (mid + 1) end,
+                    global      := is_global end n
+                  )
+                )
+      )
+      | 0   -> err "missing command"
+      | _   -> err "unknown command: `${part data i (i + 1)}'"
+  )
+
+let parse : bytes -> bool -> result command string / diverge :=
+  | data extended -> match octet data 0 with
+    | 47 -> (
+      let end := next_byte data 1 47;
+      match literal (span data 1 end) 0 extended with
+        | _ when end = slice.len data -> err "unterminated address regex"
+        | true when 1 < end -> parse_op data (end + 1) extended 0 0 (part data 1 end)
+        | _                 -> err "unsupported or empty address"
+    )
+    | c when 48 ≤ c ∧ c ≤ 57 -> (
+      match decimal data 0 0 with
+        | (0, _)     -> err "invalid usage of line address 0"
+        | (first, i) -> match octet data i with
+          | 44 -> (
+            match decimal data (i + 1) 0 with
+              | (0, _)    -> err "invalid range end"
+              | (last, j) -> parse_op data j extended first last ""
+          )
+          | _  -> parse_op data i extended first first ""
+    )
+    | _                      -> parse_op data 0 extended 0 0 ""
+
+let put : bytes -> mut (vec u8) -> () / alloc, fail oom, state :=
+  | data dst -> match vec.append data dst with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let push : u8 -> mut (vec u8) -> () / alloc, fail oom, state :=
+  | c dst -> match vec.push c dst with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let same_at : bytes -> u32 -> bytes -> u32 -> bool :=
+  | data i key j when j < slice.len key ∧ i < slice.len data -> (
+    match data[i] with
+      | c when c = key[j] -> same_at data (i + 1) key (j + 1)
+      | _                 -> false
+  )
+  | _ _ key j -> decide_bool (j = slice.len key)
+
+let seek : bytes -> u32 -> bytes -> u32 / diverge :=
+  | data i key when 0 < slice.len key -> (
+    let at := next_byte data i key[0];
+    match at with
+      | k when k = slice.len data -> k
+      | _ -> match same_at data (at + 1) key 1 with
+        | true  -> at
+        | false -> seek data (at + 1) key
+  )
+  | _ i _ -> i
+
+let selected : ref command -> u32 -> bytes -> bool / diverge :=
+  | cmd n line when 0 < cmd.first ->
+    decide_bool ((n = cmd.first) ∨ (cmd.first < n ∧ n ≤ cmd.last))
+  | cmd _ line -> match string.view cmd.address with
+    | "" -> true
+    | address -> match seek line 0 (str.bytes address) with
+      | at when at < slice.len line -> true
+      | _                           -> false
+
+let run_end : bytes -> u32 -> u8 -> u8 -> u32 :=
+  | line i a b when i < slice.len line ∧ a ≤ line[i] ∧ line[i] ≤ b ->
+    run_end line (i + 1) a b
+  | _ i _ _ -> i
+
+let expand :
+  bytes -> u32 -> bytes -> bytes -> mut (vec u8) ->
+    () / alloc, fail oom, state, diverge :=
+  | rhs i whole group dst when i < slice.len rhs -> (
+    match rhs[i] with
+      | 92 -> (
+        let _ := match octet rhs (i + 1) with
+          | 49 -> put group dst
+          | c  -> push c dst;
+        expand rhs (i + 2) whole group dst
+      )
+      | c  -> (
+        let _ := match c with
+          | 38 -> put whole dst
+          | _  -> push c dst;
+        expand rhs (i + 1) whole group dst
+      )
+  )
+  | _ _ _ _ _ -> ()
+
+let replace :
+  ref command -> bytes -> bytes -> u32 -> u32 -> mut (vec u8) ->
+    bool / alloc, fail oom, state, diverge :=
+  | cmd line key start cursor dst -> (
+    let at    := seek line cursor key;
+    let group := at + slice.len key;
+    let end   := match cmd.needle.capture with
+      | true  -> run_end line group cmd.needle.low cmd.needle.high
+      | false -> group;
+    match at with
+      | i when slice.len line ≤ i -> (
+        match start with
+          | 0 -> false
+          | _ -> (
+            put (span line start (slice.len line)) dst;
+            true
+          )
+      )
+      | _ when (cmd.needle.capture = true) ∧ (group = end) ->
+        replace cmd line key start (at + 1) dst
+      | _ -> (
+        put (span line start at) dst;
+        expand (
+          str.bytes (string.view cmd.replacement)
+        ) 0 (span line at end) (span line group end) dst;
+        match cmd.global with
+          | true  -> replace cmd line key end end dst
+          | false -> (
+            put (span line end (slice.len line)) dst;
+            true
+          )
+      )
+  )
+
+let output := (
+  data    : vec u8,
+  pending : bool
+)
+
+let emit : bytes -> bool -> mut output -> () / alloc, fail oom, state :=
+  | line lf out -> (
+    let _ := match out.pending with
+      | true  -> push 10 out.data
+      | false -> ();
+    put line out.data;
+    match lf with
+      | true  -> (
+        push 10 out.data;
+        out.pending := false;
+        ()
+      )
+      | false -> (
+        out.pending := true;
+        ()
+      )
+  )
+
+let edit :
+  ref (vec command) -> u32 -> u32 -> bool -> bool -> mut (vec u8) -> mut (vec u8) ->
+    mut output -> () / alloc, fail oom, state, diverge :=
+  | cmds i n quiet lf current spare out when i < vec.len cmds -> (
+    match selected cmds[i] n (vec.view current) with
+      | false -> edit cmds (i + 1) n quiet lf current spare out
+      | true  -> match cmds[i].op with
+        | 100 -> ()
+        | 112 -> (
+          emit (vec.view current) lf out;
+          edit cmds (i + 1) n quiet lf current spare out
+        )
+        | _   -> (
+          vec.truncate 0 spare;
+          match replace cmds[i] (vec.view current) (
+            str.bytes (string.view cmds[i].needle.prefix)
+          ) 0 0 spare with
+            | true  -> edit cmds (i + 1) n quiet lf spare   current out
+            | false -> edit cmds (i + 1) n quiet lf current spare   out
+        )
+  )
+  | _ _ _ false lf current _ out -> emit (vec.view current) lf out
+  | _ _ _ true _ _ _ _           -> ()
+
+let buffers := (
+  line   : vec u8,
+  spare  : vec u8,
+  out    : output,
+  number : u32
+)
+
+let chunk :
+  bytes -> u32 -> ref (vec command) -> bool -> mut buffers ->
+    () / alloc, fail oom, state, diverge :=
+  | data i cmds quiet buf when i < slice.len data -> (
+    let end := next_byte data i 10;
+    put (span data i end) buf.line;
+    match end with
+      | k when k < slice.len data -> (
+        edit cmds 0 buf.number quiet true buf.line buf.spare buf.out;
+        buf.number := buf.number + 1;
+        vec.truncate 0 buf.line;
+        chunk data (end + 1) cmds quiet buf
+      )
+      | _                         -> ()
+  )
+  | _ _ _ _ _ -> ()
+
+let flush : mut output -> result () io_error / io, state :=
+  | out when 0 < vec.len out.data -> (
+    match write_output (vec.view out.data) with
+      | ok _ -> (
+        vec.truncate 0 out.data;
+        ok ()
+      )
+      | err cause -> err cause
+  )
+  | _                             -> ok ()
+
+let read_chunks :
+  (u32 -> mut (vec u8) -> result u32 io_error / (alloc, fail oom, state, e)) ->
+    ref (vec command) -> bool -> mut (vec u8) -> mut buffers ->
+    result () io_error / (alloc, fail oom, state, io, diverge, e) :=
+  | more cmds quiet data buf -> match more 65536 data with
+    | err cause -> err cause
+    | ok 0 -> (
+      let _ := match vec.len buf.line with
+        | 0 -> ()
+        | _ -> edit cmds 0 buf.number quiet false buf.line buf.spare buf.out;
+      flush buf.out
+    )
+    | ok _ -> (
+      chunk (vec.view data) 0 cmds quiet buf;
+      vec.truncate 0 data;
+      match flush buf.out with
+        | err cause -> err cause
+        | ok _      -> read_chunks more cmds quiet data buf
+    )
+
+let stream :
+  ref (vec command) -> bool ->
+    (u32 -> mut (vec u8) -> result u32 io_error / (alloc, fail oom, state, e)) ->
+    result () io_error / (alloc, fail oom, state, io, diverge, e) :=
+  | cmds quiet more -> (
+    let data := mut (vec.empty_in desk ());
+    let buf  := mut (
+      buffers (
+        line   := vec.empty_in desk (),
+        spare  := vec.empty_in desk (),
+        out    := output (data := vec.empty_in desk (), pending := false),
+        number := 1
+      )
+    );
+    read_chunks more cmds quiet data buf
+  )
+
+let file_stream :
+  ref (vec command) -> bool -> ref fs.handle ->
+    result () io_error / alloc, fail oom, fs.read, io, state, diverge :=
+  | cmds quiet file -> stream cmds quiet (fs.read_from file)
+
+let error : string -> exit / io :=
+  | msg -> (
+    warn "lsed: ${msg}";
+    failure 2
+  )
+
+let run :
+  ref (vec command) -> bool -> string ->
+    exit / alloc, fail oom, fs.read, io, state, diverge :=
+  | cmds quiet path -> (
+    let done := match string.view path with
+      | "-" -> stream cmds quiet read_input_into
+      | _   -> fs.open path (file_stream cmds quiet);
+    match done with
+      | ok _          -> success
+      | err missing   -> error "can't read ${path}: No such file or directory"
+      | err directory -> error "can't read ${path}: Is a directory"
+      | err cause     -> error "${path}: ${reason cause}"
+  )
+
+let prepare :
+  ref (vec string) -> u32 -> bool -> mut (vec command) ->
+    result () string / alloc, fail oom, state, diverge :=
+  | scripts i extended cmds when i < vec.len scripts -> (
+    match parse (str.bytes (string.view scripts[i])) extended with
+      | err msg -> err msg
+      | ok cmd  -> match vec.push cmd cmds with
+        | err _ -> fail (oom ())
+        | ok _  -> prepare scripts (i + 1) extended cmds
+  )
+  | _ _ _ _ -> ok ()
+
+let start :
+  ref (vec string) -> bool -> bool -> string ->
+    exit / alloc, fail oom, fs.read, io, state, diverge :=
+  | scripts extended quiet path -> (
+    let cmds := mut (vec.empty_in desk ());
+    match prepare scripts 0 extended cmds with
+      | err msg -> error msg
+      | ok _    -> run cmds quiet path
+  )
+
+let add_script : string -> mut (vec string) -> () / alloc, fail oom, state :=
+  | script scripts -> match vec.push script scripts with
+    | err _ -> fail (oom ())
+    | ok _  -> ()
+
+let help : () -> exit / io :=
+  | () ->
+    match print "Usage: lsed [-E] [-n] (SCRIPT | -e SCRIPT ...) [FILE|-]\nCommands: [N|N,M|/literal/]p, d, s/pattern/replacement/[g]\n-E enables a trailing ([a-z]+) capture. -n suppresses automatic printing.\n" with
+      | ok _      -> success
+      | err cause -> error (reason cause)
+
+let options :
+  u32 -> bool -> bool -> mut (vec string) ->
+    exit / alloc, fail oom, fs.read, io, state, diverge :=
+  | i extended quiet scripts -> match argument i with
+    | none when vec.len scripts = 0 -> error "no script specified"
+    | none          -> start scripts extended quiet "-"
+    | some "--help" -> help ()
+    | some "-n"     -> options (i + 1) extended true  scripts
+    | some "-E"     -> options (i + 1) true     quiet scripts
+    | some "-En"    -> options (i + 1) true     true  scripts
+    | some "-nE"    -> options (i + 1) true     true  scripts
+    | some "-e" -> (
+      match argument (i + 1) with
+        | none -> error "option requires an argument -- 'e'"
+        | some script -> (
+          add_script script scripts;
+          options (i + 2) extended quiet scripts
+        )
+    )
+    | some arg when text.starts "-" (string.view arg) ∧ 1 < str.len (string.view arg) ->
+      error "invalid option -- '${part (str.bytes (string.view arg)) 1 2}'"
+    | some arg when vec.len scripts = 0 -> (
+      add_script arg scripts;
+      options (i + 1) extended quiet scripts
+    )
+    | some path -> match argument (i + 1) with
+      | none   -> start scripts extended quiet path
+      | some _ -> error "only one input file is supported"
+
+let main : () -> exit / alloc, fail oom, fs.read, io, state, diverge :=
+  | () -> (
+    let scripts := mut (vec.empty_in desk ());
+    options 0 false false scripts
+  )

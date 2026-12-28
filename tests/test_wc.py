@@ -1,0 +1,72 @@
+import os
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+LWC = Path(os.environ.get("LYREN_APPS_BIN", ".work/bin")).resolve() / "lwc"
+
+
+class Counts(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+
+    def run_wc(self, *args, data=b"", status=0):
+        p = subprocess.run(
+            [LWC, *args],
+            input=data,
+            cwd=self.root,
+            capture_output=True,
+            timeout=10,
+            check=False,
+        )
+        self.assertEqual(p.returncode, status, p.stderr)
+        self.assertEqual(bool(p.stderr), status != 0)
+        return p.stdout
+
+    def test_stdin(self):
+        self.assertEqual(self.run_wc(data=b"a b\n"), b"      1       2       4\n")
+        self.assertEqual(self.run_wc("-l", "-", data=b"line\nlast"), b"1 -\n")
+        self.assertEqual(self.run_wc("--bytes"), b"0\n")
+
+    def test_c_locale(self):
+        text = b"ab c\tq\nXX\r\x00X\xff"
+        self.assertEqual(
+            self.run_wc("-clwmL", data=text),
+            b"      1       5      13      13       9\n",
+        )
+        self.assertEqual(self.run_wc("--chars", data="été".encode()), b"5\n")
+        self.assertEqual(self.run_wc("--words", data=b"a\fb\vc\rd\te\nf g"), b"7\n")
+        self.assertEqual(
+            self.run_wc("--max-line-length", data=b"x\tx\rzzzzzz\fzz"), b"9\n"
+        )
+
+    def test_word_and_column_cross_a_read_boundary(self):
+        for n in (65535, 65536, 65537, 131073):
+            data = b"x" * n + b"y z\n"
+            with self.subTest(size=n):
+                out = self.run_wc("-wlL", data=data)
+                self.assertEqual(out, f"{1:7} {2:7} {n + 3:7}\n".encode())
+
+    def test_file_operands(self):
+        (self.root / "first").write_bytes(b"abc\n")
+        (self.root / "-").write_bytes(b"ab\ncd\n")
+        self.assertEqual(self.run_wc("--lines", "--", "-"), b"2 -\n")
+        self.assertEqual(
+            self.run_wc("-clL", "--", "first", "-"),
+            b" 1  4  3 first\n 2  6  2 -\n 3 10  3 total\n",
+        )
+
+    def test_a_fresh_buffer_for_each_operand(self):
+        (self.root / "a").write_bytes(b"x\n")
+        self.assertEqual(
+            self.run_wc("-w", *(["a"] * 60)), b"  1 a\n" * 60 + b" 60 total\n"
+        )
+
+    def test_usage_and_io_errors(self):
+        self.assertIn(b"Usage: lwc", self.run_wc("--help"))
+        self.assertEqual(self.run_wc("-LZ", status=2), b"")
+        self.assertEqual(self.run_wc("missing", status=1), b"")
+        self.assertEqual(self.run_wc("-m", ".", status=1), b"")

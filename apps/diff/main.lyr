@@ -1,0 +1,112 @@
+let env.core.(
+  bool.(bool, false, true),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut, ref),
+  num.(u32),
+  result.(err, ok, result),
+  text.(str, string),
+)
+let env.std.(fs, host, list.(cons, list, nil), num.u32, text, text.diff, vec)
+
+let usage :
+  string :=
+  "Usage: ldiff [-u] [-U N] [-q] [--label OLD] [--label NEW] [--] FILE FILE\nUse - for standard input.\n  -u, --unified  Unified patch (default)\n  -U N           Set context lines (default 3)\n  -q, --brief    Only report whether files differ\n  -L, --label    Replace a filename, first old then new\n"
+
+let trouble : ref string -> host.exit / io :=
+  | message -> (
+    host.warn    "ldiff: ${message}";
+    host.failure 2
+  )
+
+let write : ref string -> host.exit -> host.exit / io :=
+  | message status -> match host.print message with
+    | ok _      -> status
+    | err cause -> trouble (host.reason cause)
+
+let read :
+  ref string ->
+    result string host.io_error / alloc, fail oom, io, fs.read, state, diverge :=
+  | path when string.view path = "-" -> (
+    let room := arena 4294967295;
+    let data := mut (vec.empty_in room ());
+    match host.gather_input data with
+      | err cause -> err cause
+      | ok _ -> match str.from_utf8 (vec.view data) with
+        | ok value -> ok "${value}"
+        | err _    -> err host.no_text
+  )
+  | path -> fs.read_to_string path
+
+let compare :
+  u32 -> bool -> ref string -> ref string -> ref string -> ref string ->
+    host.exit / alloc, fail oom, io, fs.read, state, diverge :=
+  | _ _ _ _ old new
+    when text.has "\n" (string.view old) ∨ text.has "\n" (string.view new) ->
+      trouble "line break in label"
+  | context brief a b old new -> match read a with
+    | err cause -> trouble "${a}: ${host.reason cause}"
+    | ok before ->
+      match (text.equal "-" (string.view a), text.equal "-" (string.view b)) with
+        | (true, true) -> host.success
+        | _ -> match read b with
+          | err cause -> trouble "${b}: ${host.reason cause}"
+          | ok after when text.equal (string.view before) (string.view after) ->
+            host.success
+          | ok _ when brief -> write "Files ${old} and ${new} differ\n" (host.failure 1)
+          | ok after ->
+            write (
+              diff.unified context (
+                string.view old,
+                string.view before
+              ) (string.view new, string.view after)
+            ) (host.failure 1)
+
+let run :
+  u32 -> bool -> list string -> list string ->
+    host.exit / alloc, fail oom, io, fs.read, state, diverge :=
+  | context brief labels (cons (b, cons (a, nil))) -> (
+    match labels with
+      | nil             -> compare context brief a b a   b
+      | cons (old, nil) -> compare context brief a b old b
+      | cons (new, cons (old, nil)) -> compare context brief a b old new
+      | _                           -> trouble "too many labels"
+  )
+  | _ _ _ _ -> trouble usage
+
+let parse :
+  u32 -> bool -> bool -> list string -> list string -> list string ->
+    host.exit / alloc, fail oom, io, fs.read, state, diverge :=
+  | context brief _ labels files nil -> run context brief labels files
+  | n q false labels files (cons (word, rest)) ->
+    parse n q false labels (cons (word, files)) rest
+  | n q true labels files (cons (word, rest))  -> match word with
+    | "--help"    -> write usage host.success
+    | "-h"        -> write usage host.success
+    | "--"        -> parse n q    false labels files rest
+    | "-u"        -> parse n q    true  labels files rest
+    | "--unified" -> parse n q    true  labels files rest
+    | "-q"        -> parse n true true  labels files rest
+    | "--brief"   -> parse n true true  labels files rest
+    | "-U" -> (
+      match rest with
+        | nil -> trouble "missing context"
+        | cons (count, tail) -> match u32.parse (string.view count) with
+          | err _   -> trouble "invalid context: ${count}"
+          | ok size -> parse size q true labels files tail
+    )
+    | flag
+      when text.equal "--label" (string.view flag)
+        ∨ text.equal "-L" (string.view flag) -> (
+          match rest with
+            | nil               -> trouble "missing label"
+            | cons (name, tail) -> parse n q true (cons (name, labels)) files tail
+        )
+    | "-" -> parse n q true labels (cons ("-", files)) rest
+    | file when text.starts "-" (string.view file) -> trouble "unknown option: ${file}"
+    | file -> parse n q true labels (cons (file, files)) rest
+
+let main :=
+  | () -> match with attempt (parse 3 false true nil nil (host.arguments ())) with
+    | ok status -> status
+    | err _     -> trouble "out of memory"

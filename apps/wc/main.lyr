@@ -1,0 +1,260 @@
+let env.core.(
+  array.(slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut, ref),
+  num.(u8, u32, u64),
+  option.(none, option, some),
+  result.(err, ok, result),
+  text.(bytes, str, string),
+)
+let env.std.(fs, host, num.u64, text)
+
+let lines : u32 := 1
+
+let words : u32 := 2
+
+let chars : u32 := 4
+
+let octets : u32 := 8
+
+let longest : u32 := 16
+
+let usage :
+  string :=
+  "Usage: lwc [-lwcmL] [--] [FILE ...]\nCount lines, words and bytes in the C locale. Use - for standard input.\n  -l, --lines            count line feeds\n  -w, --words            count runs of non-blank bytes\n  -c, --bytes            count bytes\n  -m, --chars            count single-byte characters\n  -L, --max-line-length  show the longest display line\n"
+
+let counts := (
+  breaks : u64,
+  runs   : u64,
+  size   : u64,
+  width  : u64,
+)
+
+let zero := counts (breaks := 0, runs := 0, size := 0, width := 0)
+
+let main : () -> host.exit / alloc, fail oom, state, diverge, fs.read, io :=
+  | () -> options 0 0
+
+let options : u32 -> u32 -> host.exit / alloc, fail oom, state, diverge, fs.read, io :=
+  | at mask -> match host.argument at with
+    | none          -> begin at mask false
+    | some "--"     -> begin (at + 1) mask true
+    | some "--help" -> write usage
+    | some "-h"     -> write usage
+    | some x -> match option_bits (string.view x) with
+      | none   -> begin at mask false
+      | some 0 -> (
+        host.warn    "lwc: unknown option ${x}";
+        host.failure 2
+      )
+      | some bits -> options (at + 1) (mask | bits)
+
+let option_bits : str -> option u32 :=
+  | "--lines"           -> some lines
+  | "--words"           -> some words
+  | "--chars"           -> some chars
+  | "--bytes"           -> some octets
+  | "--max-line-length" -> some longest
+  | "-"                 -> none
+  | name when text.starts "-" name -> some (flags 1 0 (str.bytes name))
+  | _                              -> none
+
+let flags : u32 -> u32 -> bytes -> u32 :=
+  | i bits data when i < slice.len data -> (
+    match data[i] with
+      | 108 -> flags (i + 1) (bits | lines)   data
+      | 119 -> flags (i + 1) (bits | words)   data
+      | 109 -> flags (i + 1) (bits | chars)   data
+      | 99  -> flags (i + 1) (bits | octets)  data
+      | 76  -> flags (i + 1) (bits | longest) data
+      | _   -> 0
+  )
+  | _ bits _ -> bits
+
+let begin :
+  u32 -> u32 -> bool -> host.exit / alloc, fail oom, state, diverge, fs.read, io :=
+  | at 0    literal -> begin at (lines | words | octets) literal
+  | at mask literal -> (
+    let (count, size, stream) := measure at literal 0 0 false;
+    let width := match count with
+      | n when n ≤ 1 ∧ ((mask & (mask - 1)) = 0) -> 1
+      | _ when stream -> larger 7 (u64.digits size)
+      | _             -> u64.digits size;
+    match count with
+      | 0 -> (
+        match read mask none with
+          | ok got    -> row mask width got ""
+          | err cause -> failed "standard input" cause
+      )
+      | _ -> files at (count > 1) literal mask width zero host.success
+  )
+
+let larger : u32 -> u32 -> u32 :=
+  | x y when x < y -> y
+  | x _            -> x
+
+let measure :
+  u32 -> bool -> u32 -> u64 -> bool -> (u32, u64, bool) / fs.read, io, diverge :=
+  | i literal n sum stream -> match host.argument i with
+    | none when n > 0 -> (n, sum, stream)
+    | none            -> (0, 0, true)
+    | some "-" when ¬literal -> measure (i + 1) literal (n + 1) sum true
+    | some path -> match fs.metadata path with
+      | ok info when regular info.kind ->
+        measure (i + 1) literal (n + 1) (sum + info.size) stream
+      | _                              -> measure (i + 1) literal (n + 1) sum true
+
+let files :
+  u32 -> bool -> bool -> u32 -> u32 -> counts -> host.exit ->
+    host.exit / alloc, fail oom, state, diverge, fs.read, io :=
+  | i total literal mask width sum status -> match host.argument i with
+    | none when total -> (
+      match row mask width sum " total" with
+        | host.success -> status
+        | other        -> other
+    )
+    | none -> status
+    | some path -> match from_path mask literal path with
+      | err cause -> files (i + 1) total literal mask width sum (failed path cause)
+      | ok got    -> match row mask width got " ${path}" with
+        | host.success -> files (i + 1) total literal mask width (added sum got) status
+        | other        -> other
+
+let from_path :
+  u32 -> bool -> ref string ->
+    result counts host.io_error / alloc, fail oom, state, diverge, fs.read, io :=
+  | mask false path when text.equal "-" (string.view path) -> read mask none
+  | mask _ path -> fs.open path (opened mask path)
+
+let opened :
+  u32 -> ref string -> ref fs.handle ->
+    result counts host.io_error / alloc, fail oom, state, diverge, fs.read, io :=
+  | mask path file when (mask & (lines | words | longest)) = 0 -> (
+    match fs.metadata path with
+      | ok info when regular info.kind ∧ 0 < info.size ->
+        ok (counts (breaks := 0, runs := 0, size := info.size, width := 0))
+      | _                                              -> read mask (some file)
+  )
+  | mask _ file -> read mask (some file)
+
+let read :
+  u32 -> option (ref fs.handle) ->
+    result counts host.io_error / alloc, fail oom, state, diverge, fs.read, io :=
+  | mask source -> (
+    let room := arena 131072;
+    let data := mut (vec.empty_in room ());
+    blocks mask source zero false 0 data
+  )
+
+let more :
+  option (ref fs.handle) -> mut (vec u8) ->
+    result u32 host.io_error / alloc, fail oom, state, fs.read, io :=
+  | none data        -> host.read_input_into 65536 data
+  | (some file) data -> fs.read_from file 65536 data
+
+let blocks :
+  u32 -> option (ref fs.handle) -> counts -> bool -> u64 -> mut (vec u8) ->
+    result counts host.io_error / alloc, fail oom, state, diverge, fs.read, io :=
+  | mask source sum inside column data -> match more source data with
+    | err cause -> err cause
+    | ok 0      -> ok sum
+    | ok n -> (
+      let block  := vec.view data;
+      let breaks := match mask & lines with
+        | 0 -> 0
+        | _ -> newlines 0 0 block;
+      let (runs, open_word) := match mask & words with
+        | 0 -> (0, false)
+        | _ -> word_count 0 0 inside block;
+      let (width, last) := match mask & longest with
+        | 0 -> (0, 0)
+        | _ -> columns 0 0 column block;
+      let part := counts (
+        breaks := u64 breaks,
+        runs   := u64 runs,
+        size   := u64 n,
+        width  := width
+      );
+      vec.truncate 0 data;
+      blocks mask source (added sum part) open_word last data
+    )
+
+let newlines : u32 -> u32 -> bytes -> u32 :=
+  | i n data when i < slice.len data -> (
+    match data[i] with
+      | 10 -> newlines (i + 1) (n + 1) data
+      | _  -> newlines (i + 1) n data
+  )
+  | _ n _ -> n
+
+let word_count : u32 -> u32 -> bool -> bytes -> (u32, bool) :=
+  | i n inside data when i < slice.len data -> (
+    match data[i] with
+      | 32               -> word_count (i + 1) n false data
+      | c when c - 9 < 5 -> word_count (i + 1) n false data
+      | _ when inside    -> word_count (i + 1) n true  data
+      | _                -> word_count (i + 1) (n + 1) true data
+  )
+  | _ n inside _ -> (n, inside)
+
+let columns : u32 -> u64 -> u64 -> bytes -> (u64, u64) :=
+  | i width column data when i < slice.len data -> (
+    match data[i] with
+      | 9  -> columns (i + 1) width (column + 8 - (column & 7)) data
+      | 10 -> columns (i + 1) (u64.greatest width column) 0 data
+      | 12 -> columns (i + 1) (u64.greatest width column) 0 data
+      | 13 -> columns (i + 1) (u64.greatest width column) 0 data
+      | c when 32 ≤ c ∧ c < 127 -> columns (i + 1) width (column + 1) data
+      | _                       -> columns (i + 1) width column data
+  )
+  | _ width column _ -> (u64.greatest width column, column)
+
+let added : counts -> counts -> counts :=
+  | a b ->
+    counts (
+      breaks := a.breaks + b.breaks,
+      runs   := a.runs   + b.runs,
+      size   := a.size   + b.size,
+      width  := u64.greatest a.width b.width,
+    )
+
+let row : u32 -> u32 -> counts -> ref string -> host.exit / io :=
+  | mask width got suffix -> (
+    let result :=
+      ""
+        |> field (mask & lines) width got.breaks
+        |> field (mask & words) width got.runs
+        |> field (mask & chars) width got.size
+        |> field (mask & octets) width got.size
+        |> field (mask & longest) width got.width;
+    write "${result}${suffix}\n"
+  )
+
+let field : u32 -> u32 -> u64 -> string -> string :=
+  | 0 _ _ made     -> made
+  | _ width n made -> (
+    let digits := u64.digits n;
+    let gap    := match width with
+      | _ when digits < width -> text.repeat (width - digits) " "
+      | _                     -> "";
+    match str.len (string.view made) with
+      | 0 -> "${gap}${n}"
+      | _ -> "${made} ${gap}${n}"
+  )
+
+let write : ref string -> host.exit / io :=
+  | line -> match host.print line with
+    | ok _      -> host.success
+    | err cause -> failed "standard output" cause
+
+let failed : ref string -> host.io_error -> host.exit / io :=
+  | name cause -> (
+    host.warn    "lwc: ${name}: ${host.reason cause}";
+    host.failure 1
+  )
+
+let regular : fs.file_type -> bool :=
+  | fs.file -> true
+  | _       -> false

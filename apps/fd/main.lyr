@@ -1,0 +1,205 @@
+let env.core.(
+  bool.(bool, true, false),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut, ref),
+  num.(u32),
+  result.(ok, err, result),
+  text.(str, string),
+)
+let env.std.(
+  fs, fs.path,
+  host.(arguments, exit, failure, io_error, print, reason, success, warn),
+  list.(list, nil, cons, any),
+  num.u32, regex, text, text.ascii,
+)
+
+let space := arena 4000000
+
+let help  := """
+  Usage: lfd [OPTIONS] [PATTERN [ROOT]]
+  Search basenames with a regular expression (ASCII smart case).
+    -t, --type f|d|l    files, directories or symlinks (repeatable)
+    -e, --extension EXT filter by extension (repeatable)
+    -d, --max-depth N   limit depth (children are at 1)
+    -H, --hidden        include hidden names
+        --no-hidden     skip hidden names (default)
+    -h, --help          show this help
+  """
+
+let main : () -> exit / alloc, fail oom, io, fs.read, state, diverge :=
+  | () -> parse (arguments ()) false 4294967295 nil nil nil
+
+let bad : ref string -> exit / io :=
+  | msg -> (
+    warn "lfd: ${msg}";
+    failure 2
+  )
+
+let parse :
+  list string -> bool -> u32 -> list string -> list string -> list string ->
+    exit / alloc, fail oom, io, fs.read, state, diverge :=
+  | nil hidden depth kind ext args -> start hidden depth kind ext args
+  | (cons (arg, rest)) hidden depth kind ext args -> match string.view arg with
+    | v when text.equal v "-h" ∨ text.equal v "--help"   -> (
+      match print "${help}\n" with
+        | ok _  -> success
+        | err _ -> failure 1
+    )
+    | v when text.equal v "-H" ∨ text.equal v "--hidden" ->
+      parse rest true depth kind ext args
+    | "--no-hidden" -> parse rest false depth kind ext args
+    | v when text.equal v "-d" ∨ text.equal v "--max-depth" -> (
+      match rest with
+        | nil -> bad "missing depth"
+        | cons (n, more) -> match u32.parse (string.view n) with
+          | err _    -> bad "invalid depth"
+          | ok limit -> parse more hidden limit kind ext args
+    )
+    | v when text.equal v "-t" ∨ text.equal v "--type" -> (
+      match rest with
+        | nil -> bad "missing type"
+        | cons (t, more) -> match string.view t with
+          | v when text.equal v "f" ∨ text.equal v "file" ->
+            parse more hidden depth (cons ("f", kind)) ext args
+          | v when text.equal v "d" ∨ text.equal v "dir" ∨ text.equal v "directory" ->
+            parse more hidden depth (cons ("d", kind)) ext args
+          | v when text.equal v "l" ∨ text.equal v "symlink" ->
+            parse more hidden depth (cons ("l", kind)) ext args
+          | _ -> bad "expected type f, d or l"
+    )
+    | v when text.equal v "-e" ∨ text.equal v "--extension" -> (
+      match rest with
+        | nil -> bad "missing extension"
+        | cons (suffix, more) -> match string.view suffix with
+          | v when text.equal v "" ∨ text.equal v "." -> bad "empty extension"
+          | s when text.starts "." s ->
+            parse more hidden depth kind (cons (suffix, ext)) args
+          | s -> parse more hidden depth kind (cons (".${s}", ext)) args
+    )
+    | s when text.starts "-" s -> bad "unknown option ${s}"
+    | _                        -> parse rest hidden depth kind ext (cons (arg, args))
+
+let start :
+  bool -> u32 -> list string -> list string -> list string ->
+    exit / alloc, fail oom, io, fs.read, state, diverge :=
+  | h d t e nil               -> search h d t e ""  ""
+  | h d t e (cons (pat, nil)) -> search h d t e pat ""
+  | h d t e (cons (root, cons (pat, nil))) -> (
+    match string.view root with
+      | "" -> (
+        warn "lfd: empty root";
+        failure 1
+      )
+      | _  -> search h d t e pat root
+  )
+  | _ _ _ _ _ -> bad "expected one pattern and one root"
+
+let filters := (
+  hidden    : bool,
+  kind      : list string,
+  extension : list string
+)
+
+let search :
+  bool -> u32 -> list string -> list string -> string -> string ->
+    exit / alloc, fail oom, io, fs.read, state, diverge :=
+  | hidden depth kind ext pat root -> (
+    let folded      := ascii.lower (string.view pat);
+    let insensitive := text.equal (string.view pat) (string.view folded);
+    let form        := match insensitive with
+      | true  -> "(?i)${pat}"
+      | false -> "${pat}";
+    let rules := filters (hidden := hidden, kind := kind, extension := ext);
+    match with (attempt regex.problem) (regex.parse_in space (string.view form)) with
+      | err issue -> (
+        let offset := match insensitive ∧ 3 < issue.at with
+          | true  -> issue.at - 4
+          | false -> issue.at;
+        let original := regex.problem (at := offset, what := issue.what);
+        bad "${regex.message original}"
+      )
+      | ok re     ->
+        match with (attempt io_error) (walk rules re (cons ((root, depth), nil))) with
+          | ok _ -> success
+          | err cause -> (
+            warn "lfd: ${reason cause}";
+            failure 1
+          )
+  )
+
+let contents : ref string -> result fs.listing io_error / fs.read :=
+  | dir -> match string.view dir with
+    | "" -> fs.read_dir "."
+    | _  -> fs.read_dir dir
+
+let walk :
+  ref filters -> regex.regex -> list (string, u32) ->
+    () / alloc, fail oom, fail io_error, io, fs.read, state, diverge :=
+  | _ _ nil -> ()
+  | rules re (cons ((dir, depth), more)) -> match contents dir with
+    | err cause -> fail cause
+    | ok found  -> match depth with
+      | 0 -> walk rules re more
+      | _ -> (
+        let (next, pending) := fs.entries (
+          visit rules (string.view dir) depth
+        ) (re, more) found;
+        walk rules next pending
+      )
+
+let visit :
+  ref filters -> str -> u32 -> (regex.regex, list (string, u32)) -> fs.file_type ->
+    str ->
+    (regex.regex, list (string, u32))
+      / alloc, fail oom, fail io_error, io, fs.read, state, diverge :=
+  | rules _ _ acc _ name when ¬rules.hidden ∧ text.starts "." name -> acc
+  | rules dir depth (re, more) hint name -> (
+    let child := path.join name dir;
+    let kind  := match hint with
+      | fs.other -> (
+        match fs.symlink_metadata child with
+          | ok info   -> info.kind
+          | err cause -> fail cause
+      )
+      | _        -> hint;
+    let x := mut re;
+    match accepts rules.kind kind ∧ extension rules.extension name ∧ regex.occurs name x with
+      | false -> ()
+      | true  -> (
+        let tail := match kind with
+          | fs.directory -> "/"
+          | _            -> "";
+        match print "${child}${tail}\n" with
+          | ok _      -> ()
+          | err cause -> fail cause
+      );
+    match kind with
+      | fs.directory when 1 < depth -> (x, cons ((child, depth - 1), more))
+      | _                           -> (x, more)
+  )
+
+let accepts : ref (list string) -> fs.file_type -> bool :=
+  | nil _              -> true
+  | types fs.file      -> any (has_type "f") types
+  | types fs.symlink   -> any (has_type "l") types
+  | types fs.directory -> any (has_type "d") types
+  | _ _                -> false
+
+let has_type : str -> ref string -> bool :=
+  | code t -> text.equal code (string.view t)
+
+let extension : ref (list string) -> str -> bool :=
+  | nil _           -> true
+  | extensions name -> any (ends_in name) extensions
+
+let ends_in : str -> ref string -> bool :=
+  | name ext -> suffix (string.view ext) name
+
+let suffix : str -> str -> bool :=
+  | ext name when str.len ext < str.len name -> (
+    match str.slice (str.len name - str.len ext) (str.len name) name with
+      | ok part -> ascii.same ext part
+      | err _   -> false
+  )
+  | _ _ -> false

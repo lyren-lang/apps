@@ -1,0 +1,27 @@
+# lwc
+
+Count the bytes, words and lines in files or a stream using C locale rules.
+
+```sh
+lwc -l server.log
+lwc -w table.tsv
+lwc -cmL file another
+printf 'one two\n' | lwc
+```
+
+With no flags the columns are lines, words and bytes. Select columns with
+`-l`, `-w`, `-m`, `-c` and `-L` in any combination. The long forms are
+`--lines`, `--words`, `--chars`, `--bytes` and `--max-line-length`.
+Multiple operands add a total line. Longest line lengths combine by maximum.
+
+Lines count LF bytes, including consecutive ones. Words are runs of bytes
+outside ASCII whitespace. Each byte counts as one character, even in UTF-8
+input. Printable ASCII advances one column, tabs advance to an eight-column
+stop, and LF, CR and form feed reset the column. An unterminated line
+contributes to the maximum.
+
+Options precede files. A single dash reads stdin until `--`, after which it
+names a file. Data is read in blocks of up to 64 KiB. For a byte or character
+count alone a non-empty regular file is measured by its recorded size,
+so use a pipe when working with virtual files or files changing during a read.
+An unreadable operand sets status 1. Invalid options set status 2.

@@ -1,0 +1,354 @@
+let env.core.(
+  bool.(bool, decide_bool, false, true),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut, ref),
+  num.(f64, u32),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(
+  encoding.json, fs, host, list,
+  list.(cons, list, nil),
+  num.f64, num.u32, text, text.builder, vec,
+)
+
+let usage :
+  string :=
+  "Usage: ljq [-r] [-c] FILTER [FILE ...]\nFilters: .path, .[], select(.path >= NUMBER), {key, ...}, pipes"
+
+let step := (
+  | field string
+  | index u32
+)
+
+let stage := (
+  | path    (list step)
+  | each    (list step)
+  | select  (list step, string, json.json)
+  | project (list string)
+)
+
+let mode := (
+  raw     : bool,
+  compact : bool
+)
+
+let read_json : str -> json.json / alloc, fail oom, fail string :=
+  | s -> match with (attempt json.problem) (json.parse s) with
+    | ok x        -> x
+    | err problem -> fail "invalid JSON: ${json.message problem}"
+
+let name_end : u32 -> str -> u32 / diverge :=
+  | i s -> match str.get i s with
+    | some c when 65 ≤ c ∧ c ≤ 90  -> name_end (i + 1) s
+    | some c when 97 ≤ c ∧ c ≤ 122 -> name_end (i + 1) s
+    | some c when 48 ≤ c ∧ c ≤ 57  -> name_end (i + 1) s
+    | some 95 -> name_end (i + 1) s
+    | _       -> i
+
+let check_name : str -> () / fail string, diverge :=
+  | "" -> fail "empty field"
+  | s  -> match name_end 0 s with
+    | n when n = str.len s -> ()
+    | _                    -> fail "invalid field: ${s}"
+
+let indices : str -> list step / alloc, fail oom, fail string, diverge :=
+  | "" -> nil
+  | s  -> match text.drop_start "[" s with
+    | none -> fail "invalid index: ${s}"
+    | some rest -> match text.cut "]" rest with
+      | none -> fail "missing ]"
+      | some (digits, tail) -> match u32.parse digits with
+        | err _ -> fail "expected an unsigned index"
+        | ok n  -> cons (index n, indices tail)
+
+let parts : bool -> str -> list step / alloc, fail oom, fail string, diverge :=
+  | first s when first ∧ text.starts "[" s -> indices s
+  | _ s -> match text.cut "[" s with
+    | none -> (
+      check_name s;
+      cons (field "${s}", nil)
+    )
+    | some (k, more) -> (
+      check_name k;
+      let tail : string := "[${more}";
+      cons (field "${k}", indices (string.view tail))
+    )
+
+let segments : bool -> str -> list step / alloc, fail oom, fail string, diverge :=
+  | first s -> match text.cut "." s with
+    | none              -> parts first s
+    | some (head, tail) -> list.append (segments false tail) (parts first head)
+
+let pointer : str -> list step / alloc, fail oom, fail string, diverge :=
+  | "." -> nil
+  | s   -> match text.drop_start "." s with
+    | none      -> fail "expected a path: ${s}"
+    | some rest -> segments true rest
+
+let member : str -> ref {r} json.json -> option (ref {r} json.json) / fail string :=
+  | _ json.null -> none
+  | k x -> match x with
+    | json.members _ -> json.member k x
+    | _              -> fail "expected an object"
+
+let lookup :
+  ref (list step) -> ref {r} json.json -> option (ref {r} json.json) / fail string :=
+  | nil x       -> some x
+  | _ json.null -> none
+  | (cons (field k, tail)) x -> (
+    match member (string.view k) x with
+      | none       -> none
+      | some found -> lookup tail found
+  )
+  | (cons (index n, tail)) x -> match x with
+    | json.items _ -> (
+      match json.item n x with
+        | none       -> none
+        | some found -> lookup tail found
+    )
+    | _            -> fail "expected an array"
+
+let condition : str -> str -> str -> stage / alloc, fail oom, fail string, diverge :=
+  | lhs op rhs -> (
+    let p := pointer (text.trim lhs);
+    match read_json (text.trim rhs) with
+      | json.whole  n -> select (p, "${op}", json.whole  n)
+      | json.number n -> select (p, "${op}", json.number n)
+      | _             -> fail "expected a number"
+  )
+
+let predicate : str -> list string -> stage / alloc, fail oom, fail string, diverge :=
+  | _ nil -> fail "expected a comparison"
+  | s (cons (op, rest)) -> match text.cut (string.view op) s with
+    | some (a, b) -> condition a (string.view op) b
+    | none        -> predicate s rest
+
+let key : string -> string / fail string, diverge :=
+  | s -> (
+    let k := text.trim (string.view s);
+    check_name k;
+    "${k}"
+  )
+
+let compile : string -> stage / alloc, fail oom, fail string, diverge :=
+  | word -> match text.trim (string.view word) with
+    | ".[]" -> each nil
+    | s when text.starts "select(" s -> (
+      match text.drop_start "select(" s with
+        | some rest -> (
+          match text.drop_end ")" rest with
+            | some test -> predicate test (text.parts " " ">= <= == != > <")
+            | none      -> fail "expected )"
+        )
+        | none -> fail "invalid select"
+    )
+    | s when text.starts "{" s -> (
+      match text.drop_start "{" s with
+        | some rest -> (
+          match text.drop_end "}" rest with
+            | some fields -> project (list.map key (text.parts "," fields))
+            | none        -> fail "expected }"
+        )
+        | none -> fail "invalid projection"
+    )
+    | s -> match text.drop_end "[]" s with
+      | some p -> each (pointer p)
+      | none   -> path (pointer s)
+
+let compare : f64 -> f64 -> u32 :=
+  | a b when a < b -> 0
+  | a b when b < a -> 2
+  | _ _            -> 1
+
+let order : ref json.json -> ref json.json -> u32 :=
+  | (json.whole a) (json.whole b) when a < b -> 0
+  | (json.whole a) (json.whole b) when b < a -> 2
+  | (json.whole  _) (json.whole  _)          -> 1
+  | (json.number a) (json.whole  b)          -> compare a (f64.of_i64 b)
+  | (json.whole  a) (json.number b)          -> compare (f64.of_i64 a) b
+  | (json.number a) (json.number b)          -> compare a b
+  | json.null _     -> 0
+  | (json.flag _) _ -> 0
+  | _ _             -> 2
+
+let accepts : str -> u32 -> bool :=
+  | "==" n -> decide_bool (n = 1)
+  | "!=" 1 -> false
+  | "!=" _ -> true
+  | ">=" 0 -> false
+  | ">=" _ -> true
+  | "<=" 2 -> false
+  | "<=" _ -> true
+  | ">" n  -> decide_bool (n = 2)
+  | _ n    -> decide_bool (n = 0)
+
+let output : ref string -> () / io, fail string :=
+  | s -> match host.print s with
+    | ok _      -> ()
+    | err cause -> fail (host.reason cause)
+
+let emit : ref mode -> ref json.json -> () / io, alloc, fail oom, fail string :=
+  | (raw := true, compact := _) (json.text s) -> output "${s}\n"
+  | (raw := _, compact := true) x             -> output "${json.encode x}\n"
+  | _ x -> output "${json.indented 2 x}\n"
+
+let fields :
+  bool -> bool -> ref (list string) -> ref json.json -> mut {r} builder.builder ->
+    () / alloc, fail oom, fail string, state r :=
+  | _ _ nil _ _ -> ()
+  | small first (cons (k, rest)) x b -> (
+    match first with
+      | true  -> ()
+      | false -> builder.add "," b;
+    match small with
+      | true  -> ()
+      | false -> builder.add "\n  " b;
+    json.quote (string.view k) b;
+    match small with
+      | true  -> builder.add ":"  b
+      | false -> builder.add ": " b;
+    match member (string.view k) x with
+      | none   -> builder.add "null" b
+      | some v -> match small with
+        | true  -> json.add 0 0 v b
+        | false -> json.add 2 2 v b;
+    fields small false rest x b
+  )
+
+let projection :
+  ref mode -> ref (list string) -> ref json.json ->
+    () / alloc, fail oom, io, fail string :=
+  | (raw := _, compact := small) keys x -> (
+    let room := arena 4294967295;
+    let b    := mut (builder.empty_in room);
+    builder.add "{" b;
+    fields small true keys x b;
+    match small with
+      | true  -> builder.add "}\n"   b
+      | false -> builder.add "\n}\n" b;
+    output (builder.text b)
+  )
+
+let unique : ref (list string) -> () / fail string :=
+  | nil -> ()
+  | cons (k, rest) -> match list.any (same_key (string.view k)) rest with
+    | true  -> fail "duplicate field: ${k}"
+    | false -> unique rest
+
+let same_key : str -> ref string -> bool :=
+  | k other -> text.equal k (string.view other)
+
+let validate : ref (list stage) -> () / fail string :=
+  | nil -> ()
+  | cons (project keys, nil) -> unique keys
+  | cons (project _,    _)   -> fail "projection must be last"
+  | cons (_, tail)           -> validate tail
+
+let run :
+  ref mode -> ref (list stage) -> ref json.json ->
+    () / io, alloc, fail oom, fail string, diverge :=
+  | m nil x -> emit m x
+  | m (cons (project keys, nil)) x -> projection m keys x
+  | _ (cons (project _, _)) _      -> fail "projection must be last"
+  | m (cons (path p, more)) x -> (
+    match lookup p x with
+      | none   -> run m more json.null
+      | some v -> run m more v
+  )
+  | m (cons (each p, more)) x -> (
+    match lookup p x with
+      | some (json.items xs) -> elements m more xs
+      | _                    -> fail "expected array"
+  )
+  | m (cons (select (p, op, limit), more)) x -> (
+    let n := match lookup p x with
+      | some value -> order value limit
+      | none       -> 0;
+    match accepts (string.view op) n with
+      | true  -> run m more x
+      | false -> ()
+  )
+
+let elements :
+  ref mode -> ref (list stage) -> ref (list json.json) ->
+    () / io, alloc, fail oom, fail string, diverge :=
+  | _ _ nil -> ()
+  | m steps (cons (x, xs)) -> (
+    run m steps x;
+    elements m steps xs
+  )
+
+let line :
+  ref mode -> ref (list stage) -> () -> str ->
+    () / io, alloc, fail oom, fail string, diverge :=
+  | m steps () s -> match text.trim s with
+    | "" -> ()
+    | _  -> run m steps (read_json s)
+
+let process :
+  ref mode -> ref (list stage) -> str ->
+    () / io, alloc, fail oom, fail string, diverge :=
+  | m steps s -> match with (attempt json.problem) (json.parse s) with
+    | ok x  -> run m steps x
+    | err _ -> text.lines (line m steps) () s
+
+let file :
+  ref mode -> ref (list stage) -> ref string ->
+    () / io, alloc, fail oom, fail string, fs.read, state, diverge :=
+  | m steps name -> match string.view name with
+    | "-" -> (
+      let room := arena 4294967295;
+      let data := mut (vec.empty_in room ());
+      match host.gather_input data with
+        | err cause -> fail (host.reason cause)
+        | ok _ -> match str.from_utf8 (vec.view data) with
+          | err _ -> fail "invalid UTF-8"
+          | ok s  -> process m steps s
+    )
+    | _   -> match fs.read_to_string name with
+      | err cause -> fail "${name}: ${host.reason cause}"
+      | ok source -> process m steps (string.view source)
+
+let files :
+  u32 -> ref mode -> ref (list stage) ->
+    () / io, alloc, fail oom, fail string, fs.read, state, diverge :=
+  | i m steps -> match host.argument i with
+    | none -> ()
+    | some name -> (
+      file m steps name;
+      files (i + 1) m steps
+    )
+
+let cli :
+  u32 -> bool -> bool ->
+    () / io, alloc, fail oom, fail string, fs.read, state, diverge :=
+  | i r c -> match host.argument i with
+    | none     -> fail "${usage}"
+    | some arg -> match string.view arg with
+      | "--help"           -> output "${usage}\n"
+      | "-h"               -> output "${usage}\n"
+      | "-r"               -> cli (i + 1) true c
+      | "--raw-output"     -> cli (i + 1) true c
+      | "-c"               -> cli (i + 1) r    true
+      | "--compact-output" -> cli (i + 1) r    true
+      | "-rc"              -> cli (i + 1) true true
+      | "-cr"              -> cli (i + 1) true true
+      | s -> (
+        let steps := list.map compile (text.parts "|" s);
+        validate steps;
+        let m := mode (raw := r, compact := c);
+        match host.argument (i + 1) with
+          | none   -> file m steps "-"
+          | some _ -> files (i + 1) m steps
+      )
+
+let main : () -> host.exit / io, alloc, fail oom, fs.read, state, diverge :=
+  | () -> match with (attempt string) (cli 0 false false) with
+    | ok _ -> host.success
+    | err message -> (
+      host.warn    "ljq: ${message}";
+      host.failure 2
+    )

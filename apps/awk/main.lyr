@@ -1,0 +1,461 @@
+let env.core.(
+  arith.(quot),
+  array.(slice, vec),
+  bool.(bool, false, true),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut, ref),
+  num.(i64, u8, u32),
+  option.(none, some),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(
+  fs,
+  host.(
+    argument, exit, failure, gather_input, print, print_error, reason, success,
+    write_output
+  ),
+  list.(list, cons, nil, reverse),
+)
+
+let problem := (
+  | syntax
+  | overflow
+  | output_error
+)
+
+let operand := (
+  | column  u32
+  | ordinal
+  | literal i64
+  | total
+)
+
+let action := (
+  | add  operand
+  | show (operand, bool, bool)
+  | skip
+)
+
+let comparison := (
+  | equal
+  | different
+  | lower
+  | higher
+  | at_least
+  | at_most
+)
+
+let condition := (
+  left  : operand,
+  op    : comparison,
+  right : operand
+)
+
+let program := (
+  tests  : list condition,
+  body   : action,
+  finish : action
+)
+
+let at : bytes -> u32 -> u8 :=
+  | b i when i < slice.len b -> b[i]
+  | _ _ -> 0
+
+let spaces : bytes -> u32 -> u32 / diverge :=
+  | b i -> match at b i with
+    | 32 -> spaces b (i + 1)
+    | 9  -> spaces b (i + 1)
+    | 10 -> spaces b (i + 1)
+    | 13 -> spaces b (i + 1)
+    | _  -> i
+
+let same : bytes -> u32 -> bytes -> u32 -> bool :=
+  | b i word n when n < slice.len word -> (
+    match at b (i + n) with
+      | c when c = word[n] -> same b i word (n + 1)
+      | _                  -> false
+  )
+  | _ _ _ _ -> true
+
+let need : bytes -> u32 -> u8 -> u32 / fail problem, diverge :=
+  | b i c when at b i = c -> spaces b (i + 1)
+  | _ _ _                 -> fail syntax
+
+let name_end : bytes -> u32 -> u32 / diverge :=
+  | b i -> match at b i with
+    | c when 65 ≤ c ∧ c ≤ 90  -> name_end b (i + 1)
+    | c when 97 ≤ c ∧ c ≤ 122 -> name_end b (i + 1)
+    | c when 48 ≤ c ∧ c ≤ 57  -> name_end b (i + 1)
+    | 95 -> name_end b (i + 1)
+    | _  -> i
+
+let digits : bytes -> u32 -> i64 -> (i64, u32) / fail problem, diverge :=
+  | b i value -> match at b i with
+    | c when 48 ≤ c ∧ c ≤ 57 -> (
+      let digit := i64 c - 48;
+      match value > quot (9223372036854775807 - digit) 10 with
+        | true  -> fail overflow
+        | false -> digits b (i + 1) (value * 10 + digit)
+    )
+    | _                      -> (value, i)
+
+let number : bytes -> u32 -> (i64, u32) / fail problem, diverge :=
+  | b i -> (
+    let (n, j) := digits b i 0;
+    match j with
+      | _ when i = j -> fail syntax
+      | _            -> (n, spaces b j)
+  )
+
+let term : bytes -> u32 -> bytes -> (operand, u32) / fail problem, diverge :=
+  | b i name -> match at b i with
+    | 36 -> (
+      let (n, j) := number b (spaces b (i + 1));
+      match n with
+        | _ when 0 ≤ n ∧ n ≤ 4294967295 -> (column (u32 n), j)
+        | _                             -> fail overflow
+    )
+    | 45 -> (
+      let (n, j) := number b (i + 1);
+      (literal (0 - n), j)
+    )
+    | c when 48 ≤ c ∧ c ≤ 57 -> (
+      let (n, j) := number b i;
+      (literal n, j)
+    )
+    | _ when (0 < slice.len name) ∧ (same b i name 0 = true) -> (
+      total,
+      spaces b (i + slice.len name)
+    )
+    | _ when same b i (str.bytes "NR") 0 -> (ordinal, spaces b (i + 2))
+    | _                                  -> fail syntax
+
+let operator : bytes -> u32 -> (comparison, u32) / fail problem, diverge :=
+  | b i -> match (at b i, at b (i + 1)) with
+    | (61, 61) -> (equal,     i + 2)
+    | (33, 61) -> (different, i + 2)
+    | (62, 61) -> (at_least,  i + 2)
+    | (60, 61) -> (at_most,   i + 2)
+    | (60, _)  -> (lower,     i + 1)
+    | (62, _)  -> (higher,    i + 1)
+    | _        -> fail syntax
+
+let predicates :
+  bytes -> u32 -> list condition -> program / fail problem, alloc, fail oom, diverge :=
+  | b i previous -> (
+    let (x, j) := term b i (str.bytes "");
+    let (op, k) := operator b j;
+    let (y, end) := term b (spaces b k) (str.bytes "");
+    let tests := cons (condition (left := x, op := op, right := y), previous);
+    match at b end with
+      | 38  -> predicates b (need b (end + 1) 38) tests
+      | 123 -> actions b end (reverse tests)
+      | _   -> fail syntax
+  )
+
+let format : bytes -> u32 -> (bool, u32) / fail problem, diverge :=
+  | b i -> (
+    let j := match at b i with
+      | 34 when same b (i + 1) (str.bytes "%d")   0 -> i + 3
+      | 34 when same b (i + 1) (str.bytes "%.0f") 0 -> i + 5
+      | _                                           -> fail syntax;
+    match at b j with
+      | 34 -> (false, need b (spaces b (j + 1)) 44)
+      | 92 when at b (j + 1) = 110 -> (true, need b (need b (j + 2) 34) 44)
+      | _                          -> fail syntax
+  )
+
+let statement : bytes -> u32 -> bytes -> (action, u32) / fail problem, diverge :=
+  | b i name -> match name_end b i - i with
+    | 5 when same b i (str.bytes "print") 0  -> (
+      let j := spaces b (i + 5);
+      match at b j with
+        | 125 -> (show (column 0, true, false), j)
+        | 59  -> (show (column 0, true, false), j)
+        | _   -> (
+          let (x, k) := term b j name;
+          (show (x, true, false), k)
+        )
+    )
+    | 6 when same b i (str.bytes "printf") 0 -> (
+      let (newline, j) := format b (spaces b (i + 6));
+      let (x, k) := term b j name;
+      (show (x, newline, true), k)
+    )
+    | _                                      -> fail syntax
+
+let record_action : bytes -> u32 -> bytes -> (action, u32) / fail problem, diverge :=
+  | b i name -> match slice.len name with
+    | 5 when same b i (str.bytes "print") 0  -> statement b i (str.bytes "")
+    | 6 when same b i (str.bytes "printf") 0 -> statement b i (str.bytes "")
+    | _ -> (
+      let j := spaces b (i + slice.len name);
+      match (at b j, at b (j + 1)) with
+        | (43, 43) -> (add (literal 1), spaces b (j + 2))
+        | (43, 61) -> (
+          let (x, k) := term b (spaces b (j + 2)) name;
+          (add x, k)
+        )
+        | _        -> fail syntax
+    )
+
+let close : bytes -> u32 -> u32 / fail problem, diverge :=
+  | b i -> match at b i with
+    | 59 -> need b (spaces b (i + 1)) 125
+    | _  -> need b i 125
+
+let ending : bytes -> u32 -> bytes -> action / fail problem, diverge :=
+  | b i name when i = slice.len b -> skip
+  | b i name when same b i (str.bytes "END") 0 -> (
+    let j := need b (spaces b (i + 3)) 123;
+    let (a, k) := statement b j name;
+    match close b k with
+      | end when end = slice.len b -> a
+      | _                          -> fail syntax
+  )
+  | _ _ _ -> fail syntax
+
+let parse : bytes -> program / alloc, fail oom, fail problem, diverge :=
+  | b -> (
+    let start := spaces b 0;
+    match at b start with
+      | 123 -> actions b start nil
+      | 69  -> actions b start nil
+      | _   -> predicates b start nil
+  )
+
+let actions : bytes -> u32 -> list condition -> program / fail problem, diverge :=
+  | b brace tests -> (
+    match at b brace with
+      | 69 ->
+        program (tests := tests, body := skip, finish := ending b brace (str.bytes ""))
+      | _  -> (
+        let i := need b brace 123;
+        let j := name_end b i;
+        match at b i with
+          | c when 48 ≤ c ∧ c ≤ 57 -> fail syntax
+          | _ when (j - i = 2) ∧ (at b i = 78) ∧ (at b (i + 1) = 82) -> fail syntax
+          | _ when i < j ∧ j ≤ slice.len b -> (
+            let name := b[i..j];
+            let (a, k) := record_action b i name;
+            let after := close b k;
+            let end   := match at b after with
+              | 59 -> spaces b (after + 1)
+              | _  -> after;
+            let bound := match a with
+              | add _ -> name
+              | _     -> str.bytes "";
+            program (tests := tests, body := a, finish := ending b end bound)
+          )
+          | _                              -> fail syntax
+      )
+  )
+
+let field_end : bytes -> u32 -> u8 -> u32 / diverge :=
+  | b i sep when i < slice.len b -> (
+    match b[i] with
+      | c when c = sep  -> i
+      | 9 when sep = 32 -> i
+      | _               -> field_end b (i + 1) sep
+  )
+  | _ i _ -> i
+
+let field : bytes -> u32 -> u8 -> u32 -> bytes / diverge :=
+  | b _ _ 0 -> b
+  | b i sep n when i < slice.len b -> (
+    let j := match sep with
+      | 32 -> spaces b i
+      | _  -> i;
+    let k := field_end b j sep;
+    match n with
+      | 1 when j ≤ k ∧ k ≤ slice.len b -> b[j..k]
+      | _ when k < slice.len b         -> field b (k + 1) sep (n - 1)
+      | _                              -> str.bytes ""
+  )
+  | _ _ _ _ -> str.bytes ""
+
+let integer : bytes -> i64 / fail problem, diverge :=
+  | b -> (
+    let i := spaces b 0;
+    let (n, _) := match at b i with
+      | 45 -> digits b (i + 1) 0
+      | 43 -> digits b (i + 1) 0
+      | _  -> digits b i 0;
+    match at b i with
+      | 45 -> 0 - n
+      | _  -> n
+  )
+
+let value : ref operand -> bytes -> u8 -> u32 -> i64 -> i64 / fail problem, diverge :=
+  | ordinal _ _ nr _        -> i64 nr
+  | (literal n) _ _ _ _     -> n
+  | total _ _ _ sum         -> sum
+  | (column n) line sep _ _ -> integer (field line 0 sep n)
+
+let compare : ref comparison -> i64 -> i64 -> bool :=
+  | equal x y when x = y     -> true
+  | different x y when x = y -> false
+  | different _ _            -> true
+  | lower x y when x < y     -> true
+  | higher x y when x > y    -> true
+  | at_least x y when x ≥ y  -> true
+  | at_most x y when x ≤ y   -> true
+  | _ _ _ -> false
+
+let accepts :
+  ref (list condition) -> bytes -> u8 -> u32 -> i64 -> bool / fail problem, diverge :=
+  | nil _ _ _ _ -> true
+  | (cons (test, rest)) line sep nr sum -> (
+    let x := value test.left  line sep nr sum;
+    let y := value test.right line sep nr sum;
+    match compare test.op x y with
+      | false -> false
+      | true  -> accepts rest line sep nr sum
+  )
+
+let emit : bytes -> () / fail problem, io :=
+  | data -> match write_output data with
+    | ok _  -> ()
+    | err _ -> fail output_error
+
+let display :
+  ref operand -> bool -> bytes -> u8 -> u32 -> i64 -> bool ->
+    () / io, fail problem, diverge :=
+  | (column n) false line sep _ _ _ -> emit (field line 0 sep n)
+  | total false _ _ _ _ false       -> ()
+  | x _ line sep nr sum _ -> (
+    let num := value x line sep nr sum;
+    match print "${num}" with
+      | ok _  -> ()
+      | err _ -> fail output_error
+  )
+
+let execute :
+  ref action -> bytes -> u8 -> u32 -> i64 -> bool ->
+    (i64, bool) / io, fail problem, diverge :=
+  | skip _ _ _ sum set -> (sum, set)
+  | (add x) line sep nr sum _ -> (
+    let n := value x line sep nr sum;
+    match n with
+      | _ when 0 < n ∧ sum > 9223372036854775807 - n  -> fail overflow
+      | _ when n < 0 ∧ sum < -9223372036854775808 - n -> fail overflow
+      | _                                             -> (sum + n, true)
+  )
+  | (show (x, newline, numeric)) line sep nr sum set -> (
+    let _ := display x numeric line sep nr sum set;
+    let _ := match newline with
+      | true  -> emit (str.bytes "\n")
+      | false -> ();
+    (sum, set)
+  )
+
+let line_end : bytes -> u32 -> u32 :=
+  | b i when i < slice.len b -> (
+    match b[i] with
+      | 10 -> i
+      | _  -> line_end b (i + 1)
+  )
+  | _ i -> i
+
+let rows :
+  ref program -> bytes -> u8 -> u32 -> u32 -> i64 -> bool -> u32 ->
+    () / io, fail problem, diverge :=
+  | p b sep i nr sum set last when i < slice.len b -> (
+    let j := line_end b i;
+    match j with
+      | _ when i ≤ j ∧ j ≤ slice.len b -> (
+        let line := b[i..j];
+        let (next, assigned) := match accepts p.tests line sep (nr + 1) sum with
+          | true  -> execute p.body line sep (nr + 1) sum set
+          | false -> (sum, set);
+        rows p b sep (j + 1) (nr + 1) next assigned i
+      )
+      | _                              -> fail overflow
+  )
+  | p b sep _ nr sum set last -> (
+    let end := line_end b last;
+    match end with
+      | _ when last ≤ end ∧ end ≤ slice.len b -> (
+        let _ := execute p.finish b[last..end] sep nr sum set;
+        ()
+      )
+      | _                                     -> fail overflow
+  )
+
+let stop : string -> exit / io :=
+  | message -> (
+    let _ := print_error "lawk: ${message}\n";
+    failure 2
+  )
+
+let input :
+  ref program -> u8 -> u32 ->
+    exit / io, fs.read, alloc, state, fail oom, fail problem, diverge :=
+  | p sep index -> (
+    let room := arena 67108864;
+    let data := mut (vec.empty_in room ());
+    match argument (index + 1) with
+      | some _ -> fail syntax
+      | none   -> (
+        let loaded := match argument index with
+          | none     -> gather_input data
+          | some "-" -> gather_input data
+          | some path -> match fs.read_into (ref path) data with
+            | ok _      -> ok ()
+            | err cause -> err cause;
+        match loaded with
+          | err cause -> stop (reason cause)
+          | ok _ -> (
+            let _ := rows p (vec.view data) sep 0 0 0 false 0;
+            success
+          )
+      )
+  )
+
+let separator : bytes -> u32 -> u8 / fail problem :=
+  | b i when i < slice.len b ∧ (i + 1 = slice.len b) -> b[i]
+  | b i when i + 2 = slice.len b -> (
+    match (at b i, at b (i + 1)) with
+      | (92, 116) -> 9
+      | _         -> fail syntax
+  )
+  | _ _ -> fail syntax
+
+let run :
+  u8 -> u32 -> exit / io, fs.read, alloc, state, fail oom, fail problem, diverge :=
+  | sep index -> match argument index with
+    | none -> fail syntax
+    | some source -> (
+      let p := parse (str.bytes (string.view source));
+      input (ref p) sep (index + 1)
+    )
+
+let command : () -> exit / io, fs.read, alloc, state, fail oom, fail problem, diverge :=
+  | () -> match argument 0 with
+    | none -> fail syntax
+    | some "--help" -> (
+      match print "Usage: lawk [-F SEP] 'PROGRAM' [FILE|-]\n" with
+        | ok _  -> success
+        | err _ -> fail output_error
+    )
+    | some "-F"     -> (
+      match argument 1 with
+        | none      -> fail syntax
+        | some word -> run (separator (str.bytes (string.view word)) 0) 2
+    )
+    | some word     -> (
+      let b := str.bytes (string.view word);
+      match (at b 0, at b 1) with
+        | (45, 70) -> run (separator b 2) 1
+        | _        -> run 32 0
+    )
+
+let main : () -> exit / io, fs.read, alloc, state, diverge :=
+  | () -> match with (attempt oom) (with (attempt problem) (command ())) with
+    | err _                 -> stop "input or program too large"
+    | ok (err syntax)       -> stop "invalid arguments or program (see --help)"
+    | ok (err overflow)     -> stop "integer out of range"
+    | ok (err output_error) -> stop "write failed"
+    | ok (ok  status)       -> status

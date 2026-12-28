@@ -1,0 +1,30 @@
+# lgrep
+
+Search UTF-8 lines in standard input, one file or a directory tree.
+
+```sh
+lgrep [--no-config] [-j1] [-c] [-F] [--] PATTERN [PATH]
+lgrep -c '^(warn|error) [0-9]{3}' server.log
+lgrep -F 'a.b' src
+printf 'red\nblue\n' | lgrep 'e$'
+```
+
+Omit PATH or use `-` for standard input. Use `--` before a pattern starting
+with a dash. Options are separate arguments. The search is single-threaded
+and reads no configuration, so `-j1` and `--no-config` are accepted as defaults.
+
+The Lyren standard regex engine supports anchors, groups, alternatives,
+character classes and repetition. Use `-F` for literal text. Matching is
+case-sensitive. Each matching line appears once, with an LF ending.
+The scanner strips a trailing CR and accepts an unterminated last line.
+With `-c`, only non-zero counts appear, one per matching file.
+
+Directory searches prefix output with the path and a colon, in filesystem
+order. They include hidden files, apply no ignore rules and skip symlinks
+and special files. An explicit path must be a regular file or directory.
+Invalid UTF-8 is an error. Input is streamed with a reusable scanner.
+The scanner and compiled expression share a 64 MiB arena. Runtime text
+storage and stack limits also apply to large outputs and deep trees.
+
+Exit status is 0 for a match, 1 for no match and 2 for usage, pattern or
+I/O errors. Use `--help` to print the synopsis.

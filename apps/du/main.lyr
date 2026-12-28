@@ -1,0 +1,119 @@
+let env.core.(
+  bool.(bool, true, false),
+  mem.(ref, alloc),
+  failure.(oom),
+  effect.(fail, diverge, state),
+  num.(u64),
+  option.(none, some),
+  text.(string, str),
+  result.(ok, err, result),
+)
+let env.std.(
+  fs, fs.path, host,
+  host.(exit, failure, success),
+  list,
+  list.(cons, list, nil),
+  text,
+)
+
+let main : () -> exit / alloc, fail oom, io, fs.read, state, diverge :=
+  | () -> options false false nil (host.arguments ())
+
+let usage : ref string -> exit / io :=
+  | message -> (
+    let _ := host.print_error message;
+    failure 2
+  )
+
+let options :
+  bool -> bool -> list string -> list string ->
+    exit / alloc, fail oom, io, fs.read, state, diverge :=
+  | bytes summary paths nil -> run bytes summary (list.reverse paths)
+  | bytes summary paths (cons (arg, rest)) -> match string.view arg with
+    | "--help" -> (
+      match host.print "Usage: ldu [-j 1] -b [-s] [--] [PATH]...\n  -b  apparent bytes per directory or file operand (default path .)\n  -s  only show operand totals\n" with
+        | ok () -> success
+        | err _ -> failure 1
+    )
+    | "-b"     -> options true  summary paths rest
+    | "--block-bytes" -> options true  summary paths rest
+    | "-s"            -> options bytes true    paths rest
+    | "--summarize"   -> options bytes true    paths rest
+    | "-sb"           -> options true  true    paths rest
+    | "-bs"           -> options true  true    paths rest
+    | "-j" -> (
+      match rest with
+        | cons (count, more) when text.equal "1" (string.view count) ->
+          options bytes summary paths more
+        | _ -> usage "ldu: expected -j 1\n"
+    )
+    | "--" -> run bytes summary (list.append rest (list.reverse paths))
+    | word when text.starts "-" word -> usage "ldu: unsupported option (see --help)\n"
+    | _                              -> options bytes summary (cons (arg, paths)) rest
+
+let run :
+  bool -> bool -> list string -> exit / alloc, fail oom, io, fs.read, state, diverge :=
+  | false _ _          -> usage "ldu: specify -b for apparent bytes\n"
+  | true summary nil   -> roots summary success (cons (".", nil))
+  | true summary paths -> roots summary success paths
+
+let roots :
+  bool -> exit -> list string -> exit / alloc, fail oom, io, fs.read, state, diverge :=
+  | _ status nil -> status
+  | summary status (cons (name, rest)) ->
+    match operand summary (string.view name) false with
+      | (_, true)  -> roots summary status rest
+      | (_, false) -> roots summary (failure 1) rest
+
+let problem : ref string -> host.io_error -> (u64, bool) / alloc, fail oom, io :=
+  | name cause -> (
+    let _ := host.print_error "ldu: ${name}: ${host.reason cause}\n";
+    (0, false)
+  )
+
+let visit :
+  bool -> bool -> ref string ->
+    (u64, bool) / alloc, fail oom, io, fs.read, state, diverge :=
+  | summary root name -> match fs.symlink_metadata name with
+    | err cause -> problem name cause
+    | ok info   -> match info.kind with
+      | fs.directory -> directory summary root name
+      | _            -> emit root name (info.size, true)
+
+let directory :
+  bool -> bool -> ref string ->
+    (u64, bool) / alloc, fail oom, io, fs.read, state, diverge :=
+  | summary root name -> match fs.read_dir name with
+    | err cause -> problem name cause
+    | ok found  -> (
+      let total := fs.entries (child summary name) (0, true) found;
+      emit (root ∨ ¬summary) name total
+    )
+
+let child :
+  bool -> ref string -> (u64, bool) -> fs.file_type -> str ->
+    (u64, bool) / alloc, fail oom, io, fs.read, state, diverge :=
+  | summary parent (size, good) _ leaf -> (
+    let name := path.join leaf (string.view parent);
+    let (amount, valid) := visit summary false name;
+    (size + amount, good ∧ valid)
+  )
+
+let emit : bool -> ref string -> (u64, bool) -> (u64, bool) / alloc, fail oom, io :=
+  | false _ total -> total
+  | true name (size, good) -> match host.print "${size}\t${name}\n" with
+    | ok () -> (size, good)
+    | err _ -> (size, false)
+
+let operand :
+  bool -> str -> bool -> (u64, bool) / alloc, fail oom, io, fs.read, state, diverge :=
+  | summary "/"  _ -> visit summary true "/"
+  | summary name trailing -> match text.drop_end "/" name with
+    | some shorter -> operand summary shorter true
+    | none -> match trailing with
+      | false -> visit summary true "${name}"
+      | true  -> match fs.symlink_metadata "${name}" with
+        | err cause -> problem "${name}" cause
+        | ok info   -> match info.kind with
+          | fs.directory -> directory summary true "${name}"
+          | _            -> problem "${name}" host.no_directory

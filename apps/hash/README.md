@@ -1,0 +1,28 @@
+# lhash
+
+Print a lowercase 256-bit checksum, two spaces and the input name for each
+file, in argument order. BLAKE3 is the default. Select SHA-256 with
+`--sha256`, `-a sha256` or `--algorithm sha256`. The last selection applies
+to all files. Use `--tag` for BSD-style output.
+
+```sh
+lhash --sha256 first.bin second.bin
+printf abc | lhash --blake3
+lhash --tag -a sha256 - input.txt
+lhash --sha256 -- -
+```
+
+With no files or a single dash, lhash reads standard input. A dash after
+`--` names the file `./-`. An unreadable input produces a diagnostic on
+stderr and leaves later inputs to run. Invalid options and I/O errors
+give status 2. Successful runs give status 0.
+
+Both algorithms run in native Lyren. SHA-256 processes 64 KiB at a time
+and appends the bit length at EOF. Unkeyed BLAKE3 uses 1 KiB chunks,
+one byte of lookahead and a stack of eight-word chaining values. Each
+completed pair of equal-sized subtrees reduces to its parent. Only the
+final compression uses the root flag.
+
+This port generates checksums only. It omits checksum-list verification,
+keyed hashing and extended output. Diagnostics use Lyren's host error
+messages. File names are printed literally.

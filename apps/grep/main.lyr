@@ -1,0 +1,169 @@
+let env.core.(
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut, ref),
+  num.(u8, u32),
+  option.(none, option, some),
+  result.(err, ok, result),
+  text.(str, string),
+)
+let env.std.(
+  fs, fs.path,
+  host.(
+    argument, exit, failure, io_error, print, read_input_into, reason, success, warn
+  ),
+  regex,
+  regex.(regex),
+  text, text.builder, text.scan,
+)
+
+let desk  := arena 67108864
+
+let usage := "Usage: lgrep [--no-config] [-j1] [-c] [-F] [--] PATTERN [PATH]\n"
+
+let main : () -> exit / alloc, fail oom, fs.read, io, state, diverge :=
+  | () -> match with (attempt oom) (options 0 false false false) with
+    | err _     -> error "out of memory"
+    | ok status -> status
+
+let error : ref string -> exit / io :=
+  | message -> (
+    warn "lgrep: ${message}";
+    failure 2
+  )
+
+let options :
+  u32 -> bool -> bool -> bool -> exit / alloc, fail oom, fs.read, io, state, diverge :=
+  | i count fixed done -> match argument i with
+    | none     -> error "${usage}"
+    | some arg -> match string.view arg with
+      | form when done -> run (i + 1) count fixed form
+      | "--help" -> (
+        match print "${usage}" with
+          | ok _      -> success
+          | err cause -> error (reason cause)
+      )
+      | "--no-config" -> options (i + 1) count fixed false
+      | "-j1"         -> options (i + 1) count fixed false
+      | "-c"          -> options (i + 1) true  fixed false
+      | "-F"          -> options (i + 1) count true  false
+      | "--"          -> options (i + 1) count fixed true
+      | form when text.starts "-" form -> error "unknown option: ${form}"
+      | form -> run (i + 1) count fixed form
+
+let run :
+  u32 -> bool -> bool -> str -> exit / alloc, fail oom, fs.read, io, state, diverge :=
+  | i count fixed form -> match argument (i + 1) with
+    | some _ -> error "expected at most one path"
+    | none   -> (
+      let page := mut (builder.empty_in desk);
+      regex.escape form page;
+      let escaped := builder.view page;
+      let source  := match fixed with
+        | true  -> escaped
+        | false -> form;
+      // Bound the worst-case comparisons per byte in text.has.
+      let literal := match (
+        str.len form < 65
+      ) ∧ (fixed ∨ (text.equal form escaped)) with
+        | true  -> some form
+        | false -> none;
+      match with (attempt regex.problem) (regex.parse_in desk source) with
+        | err why     -> error (regex.message why)
+        | ok compiled -> (
+          let re := mut compiled;
+          let s  := mut (scan.empty_in desk ());
+          match argument i with
+            | none -> stdin count literal re s
+            | some name when text.equal "-" (string.view name) ->
+              stdin count literal re s
+            | some name -> match fs.symlink_metadata name with
+              | err cause -> error "${name}: ${reason cause}"
+              | ok info   -> walk count literal re s false info.kind name
+        )
+    )
+
+let walk :
+  bool -> option str -> mut regex -> mut scan.scanner -> bool -> fs.file_type ->
+    ref string -> exit / alloc, fail oom, fs.read, io, state, diverge :=
+  | count literal re s nested kind name -> match kind with
+    | fs.directory -> (
+      match fs.read_dir name with
+        | err cause -> error "${name}: ${reason cause}"
+        | ok found  ->
+          fs.entries (child count literal re s (string.view name)) (failure 1) found
+    )
+    | fs.file -> (
+      let prefix := match nested with
+        | true  -> "${name}:"
+        | false -> "";
+      finish count prefix name (fs.open name (read_file count literal re s prefix))
+    )
+    | _ when nested -> failure 1
+    | _             -> error "${name}: expected a regular file or directory"
+
+let child :
+  bool -> option str -> mut regex -> mut scan.scanner -> str -> exit -> fs.file_type ->
+    str -> exit / alloc, fail oom, fs.read, io, state, diverge :=
+  | count literal re s parent status kind name ->
+    match walk count literal re s true kind (path.join name parent) with
+      | failure 1 -> status
+      | failure _ -> failure 2
+      | success   -> match status with
+        | failure 2 -> failure 2
+        | _         -> success
+
+let stdin :
+  bool -> option str -> mut regex -> mut scan.scanner ->
+    exit / alloc, fail oom, io, state, diverge :=
+  | count literal re s -> (
+    finish count "" "stdin" (lines count literal re "" read_input_into 0 s)
+  )
+
+let read_file :
+  bool -> option str -> mut regex -> mut scan.scanner -> ref string -> ref fs.handle ->
+    result u32 io_error / alloc, fail oom, fs.read, io, state, diverge :=
+  | count literal re s prefix file -> (
+    vec.truncate 0 s.data;
+    s.from := 0;
+    lines count literal re prefix (fs.read_from file) 0 s
+  )
+
+let step :
+  bool -> option str -> mut regex -> ref string -> u32 -> str ->
+    result u32 io_error / alloc, fail oom, io, state, diverge :=
+  | count literal re prefix n line -> (
+    let hit := match literal with
+      | some needle -> text.has needle line
+      | none        -> regex.occurs line re;
+    match hit with
+      | false           -> ok n
+      | true when count -> ok (n + 1)
+      | true -> match print "${prefix}${line}\n" with
+        | ok _      -> ok (n + 1)
+        | err cause -> err cause
+  )
+
+let finish : bool -> ref string -> ref string -> result u32 io_error -> exit / io :=
+  | _ _ name (err cause) -> error "${name}: ${reason cause}"
+  | _ _ _ (ok 0)         -> failure 1
+  | true prefix _ (ok n) -> (
+    match print "${prefix}${n}\n" with
+      | ok _      -> success
+      | err cause -> error (reason cause)
+  )
+  | _ _ _ _ -> success
+
+let lines :
+  bool -> option str -> mut regex -> ref string ->
+    (u32 -> mut (vec u8) -> result u32 io_error / (alloc, fail oom, state, e)) -> u32 ->
+    mut scan.scanner ->
+    result u32 io_error / (alloc, fail oom, io, state, diverge, e) :=
+  | count literal re prefix more n s -> match scan.line more s with
+    | err cause -> err cause
+    | ok none   -> ok n
+    | ok (some line) -> match step count literal re prefix n line with
+      | err cause -> err cause
+      | ok next   -> lines count literal re prefix more next s

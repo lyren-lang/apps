@@ -1,0 +1,100 @@
+import os
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+LAWK = Path(os.environ.get("LYREN_APPS_BIN", ".work/bin")).resolve() / "lawk"
+
+
+class AwkTests(unittest.TestCase):
+    def invoke(self, *args, data=b""):
+        return subprocess.run(
+            [LAWK, *args], input=data, capture_output=True, timeout=10, check=False
+        )
+
+    def check_output(self, expected, *args, data=b""):
+        result = self.invoke(*args, data=data)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, b"")
+        self.assertEqual(result.stdout, expected)
+
+    def test_help(self):
+        result = self.invoke("--help")
+        self.assertEqual(result.returncode, 0)
+        self.assertIn(b"lawk", result.stdout)
+
+    def test_file_sum(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "two columns"
+            path.write_bytes(b"first\t4294967296\nsecond\t-7\nthird\t+19")
+            self.check_output(
+                b"4294967308\n",
+                "-F",
+                r"\t",
+                r'{ bytes_2 += $2; } END {printf "%.0f\n", bytes_2}',
+                path,
+            )
+
+    def test_filter_count(self):
+        self.check_output(
+            b"2\n",
+            "-F,",
+            "NR>1 && $2==403 && $3<=9 {hits++} END{print hits}",
+            data=b"header,403,0\na,403,9\nb,403,10\nc,200,1\nd,403,-5\n",
+        )
+
+    def test_fields(self):
+        self.check_output(
+            b"002\n\n\n", "-F:", "{print $2}", "-", data=b"a:002:z\nb::z\nno colon"
+        )
+        self.check_output(b"b\n\n", "{ print $2 }", data=b"  a \t b  \n\n")
+        self.check_output(b"a\tb\n", "{print}", data=b"a\tb")
+        self.check_output(b"last\n", "END {print $0}", data=b"first\nlast\n")
+
+    def test_numeric_predicates(self):
+        data = b"-3 2\n1 1\n5 -2\n"
+        self.check_output(b"1\n", "$1<$2 {print NR}", data=data)
+        self.check_output(b"5\n", "$1>=0 && $2!=1 {print $1}", data=data)
+        self.check_output(b"6", r'{NRsum+=NR}; END{printf "%d",NRsum}', data=data)
+        self.check_output(b"8\n", "{sum+=4} END{print sum}", data=b"x\ny")
+
+    def test_short_circuit(self):
+        self.check_output(
+            b"1\n", "NR>1 && $1==1 {print $1}", data=b"999999999999999999999999999\n1"
+        )
+
+    def test_empty(self):
+        self.check_output(b"0\n", "END{print NR}")
+        self.check_output(b"\n", "$1>0 {n++} END{print n}", data=b"-2\n")
+        self.check_output(b"0\n", r'{x+=$1} END{printf "%.0f\n",x}')
+
+    def test_invalid(self):
+        for args in [
+            (),
+            ("-F",),
+            ("-F", "", "{print}"),
+            ("-F::", "{print}"),
+            ("--bogus",),
+            ("",),
+            ("{print $}",),
+            ("{print print}",),
+            ("{n++} END{print other}",),
+            ("{1++}",),
+            ("NR>1 && {print}",),
+            ("{n++} END{print n} trailing",),
+            ('{printf "%s",$1}',),
+            ("{print}", "-", "-"),
+            ("{print}", "missing-directory/no-file"),
+            ("{print $4294967296}",),
+            ("{sum+=$1} END{print sum}",),
+        ]:
+            with self.subTest(args=args):
+                result = self.invoke(*args, data=b"9223372036854775807\n1")
+                self.assertEqual(result.returncode, 2, result)
+                self.assertEqual(result.stdout, b"")
+                self.assertIn(b"lawk:", result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

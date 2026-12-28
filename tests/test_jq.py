@@ -1,0 +1,109 @@
+import os
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+LJQ = Path(os.environ.get("LYREN_APPS_BIN", ".work/bin")).resolve() / "ljq"
+
+
+class JqTests(unittest.TestCase):
+    def invoke(self, *args, data=b"", success=True):
+        result = subprocess.run(
+            [LJQ, *args], input=data, capture_output=True, timeout=15, check=False
+        )
+        if success:
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stderr, b"")
+        else:
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b"ljq:", result.stderr)
+        return result.stdout
+
+    def test_help_and_invalid_filters(self):
+        self.assertIn(b"Usage: ljq", self.invoke("--help"))
+        for args in [
+            (),
+            ("-r",),
+            ("--unknown", "."),
+            ("",),
+            (".a..b",),
+            ("select(.n >= )",),
+            ("select(. < true)",),
+            ("{x,}",),
+            ("{x,x}",),
+            (".[] | {x} | .x",),
+            (".[bad]",),
+            (". |",),
+        ]:
+            with self.subTest(args=args):
+                self.invoke(*args, data=b"[]", success=False)
+
+    def test_raw_lines_and_escapes(self):
+        data = rb'{"n\u0061me":"A\n\t\"\\\ud83d\ude00"}' + b'\r\n\n{}\n{"name":42}'
+        self.assertEqual(
+            self.invoke("-r", ".name", data=data), 'A\n\t"\\😀\nnull\n42\n'.encode()
+        )
+
+    def test_nested_array_projection(self):
+        data = b'{"rows":[\n{"a":1}, {"a":2,"b":"x\\ny"}, {"a":3}]}'
+        query = ".rows[] | select(.a>=2) | {b, a}"
+        self.assertEqual(
+            self.invoke("-c", query, data=data),
+            b'{"b":"x\\ny","a":2}\n{"b":null,"a":3}\n',
+        )
+        self.assertEqual(
+            self.invoke("--raw-output", ".rows[1].b", data=data), b"x\ny\n"
+        )
+        self.assertEqual(self.invoke(".rows[3].b", data=data), b"null\n")
+
+    def test_comparison_boundaries(self):
+        for op, expected in [
+            ("<", b"-2\n"),
+            ("<=", b"-2\n1\n"),
+            ("==", b"1\n"),
+            ("!=", b"-2\n3\n"),
+            (">=", b"1\n3\n"),
+            (">", b"3\n"),
+        ]:
+            with self.subTest(op=op):
+                self.assertEqual(
+                    self.invoke(f".[] | select(. {op} 1)", data=b"[-2,1,3]"), expected
+                )
+        self.assertEqual(
+            self.invoke("select(.v.n < -1.2e0) | .id", data=b'{"id":5,"v":{"n":-1.3}}'),
+            b"5\n",
+        )
+
+    def test_files_and_stdin(self):
+        with tempfile.TemporaryDirectory() as directory:
+            file = Path(directory) / "name with spaces"
+            file.write_bytes(b'{"x":[1]}')
+            self.assertEqual(
+                self.invoke("--compact-output", ".", file, "-", file, data=b"true"),
+                b'{"x":[1]}\ntrue\n{"x":[1]}\n',
+            )
+            self.invoke(".", file.with_suffix(".absent"), success=False)
+
+    def test_empty_and_pretty(self):
+        self.assertEqual(self.invoke(".", data=b" \n\t"), b"")
+        self.assertEqual(self.invoke(".[]", data=b"[]"), b"")
+        self.assertEqual(
+            self.invoke("{x}", data=b'{"x":false}'), b'{\n  "x": false\n}\n'
+        )
+
+    def test_bad_input(self):
+        for bad in [
+            b"\xff",
+            b'{"x":}',
+            b"1\nbad",
+            b"[1,]",
+            rb'"\ud800"',
+            rb'"\z"',
+            b'{"x":1,"x":2}',
+            b"01",
+        ]:
+            with self.subTest(bad=bad):
+                self.invoke(".", data=bad, success=False)
+        self.invoke(".[]", data=b"null", success=False)
+        self.invoke(".x", data=b"1", success=False)
