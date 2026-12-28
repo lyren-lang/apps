@@ -1,0 +1,110 @@
+{
+  "tsv_sum": {
+    "bytes": 12,
+    "sha256": "cac631019951062158021d18d23f8a8b3fe930e41a1ae128b9cebf259872a821"
+  },
+  "csv_errors": {
+    "bytes": 6,
+    "sha256": "ee5599f4fdd3be2392639dec8d70d6b7daa88025f4c3770c7ebe6c874b715e33"
+  },
+  "unified50k": {
+    "bytes": 142549,
+    "sha256": "dab4e1f4d2db7c3b7704295794fc59a18b81a7addb4a1dd6fddf3ef69e603e55"
+  },
+  "tree_sb_1t": {
+    "bytes": 12,
+    "sha256": "08931fa64ebe3f1d6600090522e5bb87feb80abea876677bbd1b3f98d7712d0f"
+  },
+  "tree_b_1t": {
+    "bytes": 1412,
+    "sha256": "b1355bf0d71feca2a269a8461efb38cfeb0c6444d121a8098c523dde79eaca7a"
+  },
+  "tree_ext": {
+    "bytes": 88000,
+    "sha256": "d5fb4eabb093843d94814e0e05eb4edfe7c5ed1305bf3fd5a46bb938e1d5ad42"
+  },
+  "tree_match": {
+    "bytes": 22500,
+    "sha256": "5dfa359ccc065d8c1a3fee95d6f1946d8ef97099c2df45626cf66c3392251ac5"
+  },
+  "log_count_1t": {
+    "bytes": 6,
+    "sha256": "75e9d29c5f54e490469438751a9abbeb32706f88b77956283e9d4620f6dcbd85"
+  },
+  "log_regex_1t": {
+    "bytes": 2835982,
+    "sha256": "ddf22ccd0ed11ebbf06c36470c816a7ebd2d9a10dd953b90d7ec583e90e2e0d5"
+  },
+  "tree_count_1t": {
+    "bytes": 6639,
+    "sha256": "b4c7edc8d80703f342bd10420f36254fff6e0ae99f31885447750bad0a17666e"
+  },
+  "sha256_log50m": {
+    "bytes": 77,
+    "sha256": "b8901744a81a5e9f2f41542b67b7f688344c012152d916ad6a78bec04069a083"
+  },
+  "sha256_batch": {
+    "bytes": 549,
+    "sha256": "08b49067a179dbc03e4a49a9478d3d592d5101a6e6dfc823635c69ae7d5715cb"
+  },
+  "blake3_log50m": {
+    "bytes": 77,
+    "sha256": "12bf25e6553b856c833f3eeb6e9231e73febafa5cd590feab6752c2de8cbf685"
+  },
+  "ndjson_levels": {
+    "bytes": 549879,
+    "sha256": "ac26a0e072f369fb7d5db587cb3d8f2759e0bc2ffdbf24c713fb878d1dad89d9"
+  },
+  "ndjson_select": {
+    "bytes": 739635,
+    "sha256": "065c239b693b666f7c34ad35c947889813f28334f881bfcdbb03430428483992"
+  },
+  "json_array_select": {
+    "bytes": 58069,
+    "sha256": "745647943717b4cb9ef3e64cd2505667fc128c9a070896a1d51ca63c21d8b625"
+  },
+  "log_sub": {
+    "bytes": 50347177,
+    "sha256": "3df6e06645b4f2d735dba14f4f5fdff506dd082c1f9ed3277f0708b355f750f7"
+  },
+  "log_delete": {
+    "bytes": 47785812,
+    "sha256": "e185d22462c4988443325dff2ecb0aa256b4ff57a450fcac7adc599484c1df00"
+  },
+  "log_filter": {
+    "bytes": 2550944,
+    "sha256": "fa30dd9f5f9dcff1085a6718c9052a7528c48d438d36ce39ccc7bb4b07ff2c9f"
+  },
+  "log_ere_multi": {
+    "bytes": 45937105,
+    "sha256": "7fe7506afcccbf7b2ca5e3595b79ddaea2cb1a85df750b601fc7bc601f2b5a28"
+  },
+  "lex_1t": {
+    "bytes": 50347177,
+    "sha256": "53ddec829cf69b0bf5cb1cb90c14d0984817a89111e4e93c0100cf71545551d7"
+  },
+  "numeric_1t": {
+    "bytes": 3140848,
+    "sha256": "5489263b93941066a73917d8d32754dc3c399c1cbc20ec5d47605de7722026a7"
+  },
+  "unique_1t": {
+    "bytes": 623564,
+    "sha256": "c324c23db6402718aafd81de7bf76beb4c0a909cb08dbe27272c48a02fa12c0d"
+  },
+  "reverse_1t": {
+    "bytes": 3140848,
+    "sha256": "a6b89e9501a31dd7f491d9843337eddb48e08bf6f6c01160119fe9793a8001c3"
+  },
+  "log_lines": {
+    "bytes": 18,
+    "sha256": "845c2fcfb9186ddf20e9c6fcd132dffc1e82a36f9aedf86ca356ff34c9989ae2"
+  },
+  "log_chars": {
+    "bytes": 20,
+    "sha256": "228b3a4bb550fb0d7e187d34adcb35ffbd5667ebeb8bbfdfa5e9f4ff7d749210"
+  },
+  "tsv_words": {
+    "bytes": 21,
+    "sha256": "95a8150bf48e9ee5b974a4d5478582f6bf86434c2abc789d59826e63080c0758"
+  }
+}

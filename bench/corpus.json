@@ -1,0 +1,60 @@
+{
+  "version": "cli-suite-corpus-v3",
+  "artifacts": [
+    {
+      "id": "log50m",
+      "path": "log50m.txt",
+      "bytes": 50347177,
+      "sha256": "5cd8bb327d8124c941add4ff761722957628528ea7ac02b142b62b2ff62663a4"
+    },
+    {
+      "id": "ndjson100k",
+      "path": "events.ndjson",
+      "bytes": 15098057,
+      "sha256": "ca25d73500cfdbb3433aba9c949a497a42019a85e24788ba2d73484ad4b5a446"
+    },
+    {
+      "id": "json15m",
+      "path": "array15m.json",
+      "bytes": 15098059,
+      "sha256": "5953804a64bacc258fb5e09f4c6d46663cb25acbdb90eca970b05aaf0f0a4edc"
+    },
+    {
+      "id": "tsv500k",
+      "path": "rows500k.tsv",
+      "bytes": 14955868,
+      "sha256": "104747f84fcbf0f2d9f101d50854434ea1bf41c8648735b8bb92fba322ac0a65"
+    },
+    {
+      "id": "csv500k",
+      "path": "rows500k.csv",
+      "bytes": 14955894,
+      "sha256": "d0565c2f1b9249744de82701b86a6b3f8fc1de308350d3186e437b1590da1588"
+    },
+    {
+      "id": "diff_old50k",
+      "path": "old50k.txt",
+      "bytes": 1344500,
+      "sha256": "20d1d9b37b16be28f2b487c50b959d98f56b60969bf33f1271d82dc19834556a"
+    },
+    {
+      "id": "diff_new50k",
+      "path": "new50k.txt",
+      "bytes": 1349400,
+      "sha256": "d92e4b2191c2abbd91c736d9dbee3b2e60cc6cd08ccdea8c6618e4c05cedecb1"
+    },
+    {
+      "id": "nums500k",
+      "path": "nums500k.txt",
+      "bytes": 3140848,
+      "sha256": "1b0aad54b5f8df18a98a37d111240d62f9b836d48d5cc57d6374edc963ec0522"
+    },
+    {
+      "id": "tree10k",
+      "path": "tree",
+      "files": 10000,
+      "names_sha256": "5457079e17fd4337223bab4da202b6309663d9680e91a705afcc7aac8115fbe3",
+      "content_sha256": "94ae02084385039b521ccc6730831878c3e42fc71782366762b5c0047c16e2cd"
+    }
+  ]
+}
