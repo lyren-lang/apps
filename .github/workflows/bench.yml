@@ -1,0 +1,126 @@
+name: CLI benchmarks
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - results/**
+      - README.md
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      runs:
+        description: Timed runs per command (6–60)
+        type: number
+        default: 6
+        required: true
+      candidate:
+        description: Optional full 64-digit Lyren commit to compare against the pin
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: benchmarks-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: nixbuild/nix-quick-install-action@e0ea8f6061c766e5c1d927cea8be769a1c5108a9 # v36
+      - run: nix run .#check
+
+  benchmark:
+    name: Measure ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            platform: linux-x86_64
+          - os: macos-15
+            platform: darwin-arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    env:
+      PLATFORM: ${{ matrix.platform }}
+      CANDIDATE: ${{ inputs.candidate }}
+      RUNS: ${{ inputs.runs || '6' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Check workload parameters
+        shell: bash
+        run: |
+          [[ $RUNS =~ ^([6-9]|[1-5][0-9]|60)$ ]]
+          [[ -z $CANDIDATE || $CANDIDATE =~ ^[0-9a-f]{64}$ ]]
+      - uses: nixbuild/nix-quick-install-action@e0ea8f6061c766e5c1d927cea8be769a1c5108a9 # v36
+      - name: Build the pinned toolchains
+        run: nix build --no-link --print-out-paths .#bench
+      - name: Build the candidate compiler
+        if: inputs.candidate != ''
+        run: |
+          url="https://github.com/ubugeeei-prod/lyren/archive/$CANDIDATE.tar.gz"
+          nix build --out-link "$RUNNER_TEMP/candidate" "tarball+$url#lyren"
+      - name: Test the apps, verify each output and measure
+        shell: bash
+        run: |
+          compare=()
+          summary=()
+          if [[ -n $CANDIDATE ]]; then
+            compare=(--compare-lyr "$RUNNER_TEMP/candidate/bin/lyr" --compare-revision "$CANDIDATE")
+            summary=(--candidate "$CANDIDATE")
+          fi
+          report="$RUNNER_TEMP/$PLATFORM.json"
+          nix run .#bench -- --output "$report" --runs "$RUNS" "${compare[@]}"
+          nix run .#render -- "$report" --platform "$PLATFORM" --revision "$GITHUB_SHA" \
+            "${summary[@]}" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cli-${{ matrix.platform }}
+          path: ${{ runner.temp }}/${{ matrix.platform }}.json
+          if-no-files-found: error
+          overwrite: true
+
+  publish:
+    needs: [check, benchmark]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && !inputs.candidate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+      - name: Check both reports and regenerate the README charts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for platform in linux-x86_64 darwin-arm64; do
+            gh run download "$GITHUB_RUN_ID" -n "cli-$platform" -D "$RUNNER_TEMP/reports"
+            python3 -B bench/render.py "$RUNNER_TEMP/reports/$platform.json" \
+              --revision "$GITHUB_SHA" --platform "$platform" --publish results
+          done
+      - name: Publish only if this revision is still current
+        run: |
+          git fetch --no-tags origin main
+          if [[ $(git rev-parse FETCH_HEAD) != "$GITHUB_SHA" ]]; then
+            echo "A newer revision is on main. Keeping its results."
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- results/{linux-x86_64,darwin-arm64}.{json,svg,md}
+          git diff --cached --quiet && exit 0
+          git commit -m "bench: publish verified CLI timings for ${GITHUB_SHA:0:12}"
+          git push origin HEAD:main
