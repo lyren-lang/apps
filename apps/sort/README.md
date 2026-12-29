@@ -21,12 +21,17 @@ printf '10\n2\n02\n' | .work/bin/lsort -nu
 - `-r` reverses the order. Short flags can be combined.
 - `--help` prints usage. Argument, I/O and arena allocation errors return 2.
 
-The sort is single-threaded and accepts only `--parallel=1`. A stable radix
-sort alternates between two record tables, skipping common prefixes and
-copying a finished group back only if it ends in the spare table. Stable
-insertion sort handles short runs, with merge sort for larger runs below
-the radix threshold or beyond the depth limit. Lexical comparisons read
-four bytes at a time within each record and compare the tail byte by byte.
+The sort is single-threaded and accepts only `--parallel=1`. The line
+scanner looks for the first LF in each group of eight bytes. Lexical
+comparisons read four bytes at a time within each record. Both handle
+the remaining bytes individually.
+
+A stable radix sort alternates between two record tables, skipping common
+prefixes and copying a finished group back only if it ends in the spare
+table. It partitions lexical groups from 24 records and numeric groups
+from 48. Stable insertion sort handles short runs, with merge sort for
+larger runs below the radix threshold or beyond the depth limit.
+
 For plain integers with a single spelling per value, lsort can keep a
 count and one input slice per key. Numeric order follows the table keys.
 Lexical order still compares the bytes, sorting just the distinct slices

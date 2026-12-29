@@ -74,6 +74,18 @@ class SortTests(unittest.TestCase):
             rows = [prefix + tail for tail in (b"\xff", b"\x00", b"", b"\x0b", b"\r")]
             self.check_output(lines(rows).rstrip(b"\n"), lines(sorted(rows)))
 
+    def test_line_feed_borrow_and_radix_groups(self):
+        rng = random.Random(4081)
+        rows = []
+        for i, size in enumerate((15, 16, 23, 24, 25, 47, 48, 49)):
+            prefix = b"\x0b" + bytes([65 + i]) + b"\x8a" * i
+            group = [prefix + bytes([j % 9, 255 - j]) for j in range(size)]
+            rng.shuffle(group)
+            rows.extend(group)
+        data = lines(rows)
+        self.check_output(data, lines(sorted(rows)))
+        self.check_output(data, lines(sorted(rows, reverse=True)), "-r")
+
     def test_dense_integers(self):
         rng = random.Random(17)
         for offset in (-999999999, -11, 0, 999999976):

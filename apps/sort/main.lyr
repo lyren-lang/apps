@@ -105,13 +105,27 @@ let word : bytes -> u32 -> u32 / fail bounds :=
     (high | (u32 data[i + 2] << 8) | u32 data[i + 3])
   )
 
+let little_word : bytes -> u32 -> u32 / fail bounds :=
+  | b i -> (
+    u32 b[i] | (u32 b[i + 1] << 8) | (u32 b[i + 2] << 16) | (u32 b[i + 3] << 24)
+  )
+
+let little_block : bytes -> u32 -> u64 / fail bounds :=
+  | b i -> (u64 (little_word b i) | (u64 (little_word b (i + 4)) << 32))
+
+// A borrow can mark additional lanes after a match. Only the first one counts.
+let first_lf : u64 -> u32 :=
+  | mask -> (
+    let low := (mask & (0 - mask)) >> 7;
+    u32 (((low * 0x0001020304050607) >> 56) & 7)
+  )
+
 let end_line : bytes -> u32 -> u32 / fail bounds, diverge :=
   | data i when i + 7 < slice.len data -> (
-    let block := u64 (word data i) | (u64 (word data (i + 4)) << 32);
-    let x     := block ^ 0x0a0a0a0a0a0a0a0a;
+    let x := little_block data i ^ 0x0a0a0a0a0a0a0a0a;
     match (x - 0x0101010101010101) & (x ^ 0xffffffffffffffff) & 0x8080808080808080 with
-      | 0 -> end_line data (i + 8)
-      | _ -> line_tail data i
+      | 0    -> end_line data (i + 8)
+      | mask -> i + first_lf mask
   )
   | data i -> line_tail data i
 
@@ -351,7 +365,8 @@ let radix :
     finish flipped lo hi rows spare
   )
   | data flags lo hi depth flipped rows spare
-    when hi - lo < 48
+    when (hi - lo < 48 ∧ decide_bool (flags & 1 = 1))
+      ∨ hi - lo < 24
       ∨ 63 < depth
       ∨ (decide_bool (flags & 1 = 1) ∧ decide_bool (depth = 4)) -> (
         merge_sort data flags depth lo hi rows spare;
