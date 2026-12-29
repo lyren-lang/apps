@@ -49,6 +49,39 @@ class SortTests(unittest.TestCase):
             lines(rows), lines(sorted(set(rows), reverse=True)), "-r", "-u"
         )
 
+    def test_decimal_prefix_order(self):
+        self.check_output(b"0\n", b"0\n")
+        self.check_output(b"1\n0\n-1\n0", b"-1\n0\n0\n1\n")
+        for start in (-999999999, -10005, -121, 0, 95, 999999720):
+            rows = [str(start + i).encode() for i in range(0, 270, 3)] * 32
+            self.check_output(lines(rows), lines(sorted(rows)))
+            self.check_output(
+                lines(rows), lines(sorted(set(rows), reverse=True)), "-ru"
+            )
+
+    def test_two_byte_partitions(self):
+        prefix = b"\x00\xff" * 9
+        rows = [
+            prefix + bytes((0x80 + a, 0xF0 + b)) + tail
+            for a in range(16)
+            for b in range(16)
+            for tail in (b"z", b"", b"z", b"\x00")
+        ]
+        random.Random(419).shuffle(rows)
+        for extra in ([], [b""], [b"\x81"], [b"\x90\xff"], [b"\x8a\xef"]):
+            group = rows + [prefix + value for value in extra]
+            self.check_output(lines(group), lines(sorted(group)))
+            self.check_output(
+                lines(group), lines(sorted(set(group), reverse=True)), "-ru"
+            )
+
+    def test_first_difference_in_a_block(self):
+        for offset in range(8):
+            prefix = b"p" * (17 + offset)
+            rows = [prefix + bytes([v, 0, 128, 255]) * 4 for v in (255, 128, 1, 0)]
+            self.check_output(lines(rows * 20), lines(sorted(rows * 20)))
+            self.check_output(lines(rows), lines(sorted(rows)))
+
     def test_prefixes(self):
         rows = [b"z" * 2048 + str(i).encode() for i in range(200)]
         rows += [b"z" * 2048] * 80
