@@ -19,12 +19,23 @@ case-sensitive. Each matching line appears once, with an LF ending.
 The scanner strips a trailing CR and accepts an unterminated last line.
 With `-c`, only non-zero counts appear, one per matching file.
 
+For regex searches, lgrep follows unique incoming byte transitions backwards
+from the accepting state to look for a required suffix. If it finds a fixed
+byte, it checks that byte and the following byte classes before running the
+forward matcher. The matcher only needs to find a match end. For literals
+and fixed suffix bytes, the scanner skips complete ASCII lines without
+the required byte. It stops at every non-ASCII byte to validate the line
+even when the pattern cannot match. Partial lines carry over to the next
+read.
+
 Directory searches prefix output with the path and a colon, in filesystem
 order. They include hidden files, apply no ignore rules and skip symlinks
 and special files. An explicit path must be a regular file or directory.
 Invalid UTF-8 is an error. Input is streamed with a reusable scanner.
-The scanner and compiled expression share a 64 MiB arena. Runtime text
-storage and stack limits also apply to large outputs and deep trees.
+The scanner and compiled expression share a 64 MiB arena. Matching lines
+are written in batches of about 64 KiB per file. A longer line goes
+directly to the output after earlier matches have been written. Runtime
+text storage and stack limits also apply to large outputs and deep trees.
 
 Exit status is 0 for a match, 1 for no match and 2 for usage, pattern or
 I/O errors. Use `--help` to print the synopsis.

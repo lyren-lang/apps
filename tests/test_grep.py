@@ -46,6 +46,77 @@ class GrepTests(unittest.TestCase):
         line = b"x" * 65535 + "燕".encode() + b"y" * 65536
         self.assertEqual(self.search("燕", data=line), line + b"\n")
 
+    def test_required_suffix(self):
+        data = "p:1:72!\np:7\np:7x\nq:72\np:72:72\r\np燕:89".encode()
+        self.assertEqual(
+            self.search(r"p.*:[78][0-9]", data=data),
+            "p:1:72!\np:72:72\np燕:89\n".encode(),
+        )
+        self.assertEqual(self.search("p.*燕", data=data), "p燕:89\n".encode())
+        self.search("-c", "p.*:[78][0-9]", data=b"p:72\n\xff", status=2)
+
+    def test_optional_and_alternative_endings(self):
+        data = b"a\nabc\nx\ny\n"
+        for pattern in ("a(bc)?|x", "a|x", "^(a.*|x)$", "(?i)A|X"):
+            with self.subTest(pattern=pattern):
+                self.assertEqual(self.search(pattern, data=data), b"a\nabc\nx\n")
+        self.assertEqual(self.search("-c", "a*", data=data), b"4\n")
+
+    def test_overlapping_literals(self):
+        data = b"aaaab\naaa\naabaab\r\naab"
+        self.assertEqual(self.search("-c", "aab", data=data), b"3\n")
+        self.assertEqual(self.search("-c", "", data=data), b"4\n")
+        self.search("-c", "-F", "aab", data=data + b"\xff", status=2)
+
+    def test_buffered_matches(self):
+        small = b"ok\n" * 25000
+        long = b"ok" + b"x" * 65536
+        data = small + b"skip\n" + long + b"\r\nok"
+        self.assertEqual(self.search("^ok", data=data), small + long + b"\nok\n")
+        self.assertEqual(self.search("-c", "^ok", data=data), b"25002\n")
+        self.assertEqual(
+            self.search("ok", data=small + b"ok\n\xff\n", status=2), small + b"ok\n"
+        )
+
+    def test_skip_keeps_non_ascii_and_partial_lines(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "input"
+            for offset in (65534, 65535, 65536, 65537, 131071):
+                with self.subTest(offset=offset):
+                    line = b"a" * offset + "燕hit\r\n".encode()
+                    path.write_bytes(line + b"\nno\nhit\nmiss\nhit")
+                    self.assertEqual(self.search("-c", "hit", path), b"3\n")
+                    self.assertEqual(self.search("-c", r".*h[it]+", path), b"3\n")
+                    self.assertEqual(self.search("-F", "燕", path), line[:-2] + b"\n")
+                    path.write_bytes(line + b"no\n\xff\nhit")
+                    for pattern in ("hit", r"a.*hi[t]"):
+                        self.assertEqual(
+                            self.search(pattern, path, status=2), line[:-2] + b"\n"
+                        )
+
+    def test_skip_at_each_byte_position(self):
+        for offset in range(8):
+            with self.subTest(offset=offset):
+                line = b"." * offset + b"a\x60a\x60az!\n"
+                data = line + b"none\naz\n"
+                self.assertEqual(self.search("az", data=data), line + b"az\n")
+                self.search("-c", "Q", data=b"x" * offset + b"\xff\n12345678", status=2)
+
+    def test_write_error(self):
+        with open(os.devnull, "rb") as read_only:
+            for data in (b"x\n", b"x\n" * 33000, b"x" * 65536):
+                with self.subTest(length=len(data)):
+                    result = subprocess.run(
+                        [GREP, "x"],
+                        input=data,
+                        stdout=read_only,
+                        stderr=subprocess.PIPE,
+                        timeout=10,
+                        check=False,
+                    )
+                    self.assertEqual(result.returncode, 2)
+                    self.assertTrue(result.stderr)
+
     def test_file_and_tree(self):
         with tempfile.TemporaryDirectory() as root:
             top = Path(root)
