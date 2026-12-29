@@ -36,6 +36,7 @@ expressions exit 2.
 
 The walk resolves type filters once per search and prepares a path prefix
 once per directory. It builds full paths only for metadata lookups, queued
-directories and output. Output is batched within a directory
-and flushed after a complete line reaches the 64 KiB threshold, before
-metadata lookups and before reading another directory.
+directories and output. One buffer spans the search. It flushes after
+a complete line takes the buffer to 64 KiB or more, before a metadata
+lookup and at the end of the walk. If a directory read fails, the
+command writes any pending matches before reporting the error.
