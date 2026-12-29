@@ -1,6 +1,6 @@
 let env.core.(
   bool.(bool, true, false),
-  mem.(ref, alloc),
+  mem.(arena, mut, ref, alloc),
   failure.(oom),
   effect.(fail, diverge, state),
   num.(u64),
@@ -13,8 +13,10 @@ let env.std.(
   host.(exit, failure, success),
   list,
   list.(cons, list, nil),
-  text,
+  text, text.builder,
 )
+
+let output_space := arena 1048576
 
 let main : () -> exit / alloc, fail oom, io, fs.read, state, diverge :=
   | () -> options false false nil (host.arguments ())
@@ -54,66 +56,107 @@ let options :
 let run :
   bool -> bool -> list string -> exit / alloc, fail oom, io, fs.read, state, diverge :=
   | false _ _          -> usage "ldu: specify -b for apparent bytes\n"
-  | true summary nil   -> roots summary success (cons (".", nil))
-  | true summary paths -> roots summary success paths
+  | true summary nil   -> run_roots summary (cons (".", nil))
+  | true summary paths -> run_roots summary paths
+
+let run_roots :
+  bool -> list string -> exit / alloc, fail oom, io, fs.read, state, diverge :=
+  | summary paths -> (
+    let out    := mut (builder.empty_in output_space);
+    let status := roots summary success paths out;
+    match flush out with
+      | true  -> status
+      | false -> failure 1
+  )
+
+let flush : mut builder.builder -> bool / io, state :=
+  | page when builder.is_empty page -> true
+  | page -> match host.write_output (str.bytes (builder.view page)) with
+    | ok _  -> (
+      builder.clear page;
+      true
+    )
+    | err _ -> (
+      builder.clear page;
+      false
+    )
 
 let roots :
-  bool -> exit -> list string -> exit / alloc, fail oom, io, fs.read, state, diverge :=
-  | _ status nil -> status
-  | summary status (cons (name, rest)) ->
-    match operand summary (string.view name) false with
-      | (_, true)  -> roots summary status rest
-      | (_, false) -> roots summary (failure 1) rest
+  bool -> exit -> list string -> mut builder.builder ->
+    exit / alloc, fail oom, io, fs.read, state, diverge :=
+  | _ status nil _ -> status
+  | summary status (cons (name, rest)) out ->
+    match operand summary (string.view name) false out with
+      | (_, true)  -> roots summary status rest out
+      | (_, false) -> roots summary (failure 1) rest out
 
-let problem : ref string -> host.io_error -> (u64, bool) / alloc, fail oom, io :=
-  | name cause -> (
+let problem :
+  ref string -> host.io_error -> mut builder.builder ->
+    (u64, bool) / alloc, fail oom, io, state :=
+  | name cause out -> (
+    let _ := flush out;
     let _ := host.print_error "ldu: ${name}: ${host.reason cause}\n";
     (0, false)
   )
 
 let visit :
-  bool -> bool -> ref string ->
+  bool -> bool -> ref string -> mut builder.builder ->
     (u64, bool) / alloc, fail oom, io, fs.read, state, diverge :=
-  | summary root name -> match fs.symlink_metadata name with
-    | err cause -> problem name cause
+  | summary root name out -> match fs.symlink_metadata name with
+    | err cause -> problem name cause out
     | ok info   -> match info.kind with
-      | fs.directory -> directory summary root name
-      | _            -> emit root name (info.size, true)
+      | fs.directory -> directory summary root name out
+      | _            -> emit root name (info.size, true) out
 
 let directory :
-  bool -> bool -> ref string ->
+  bool -> bool -> ref string -> mut builder.builder ->
     (u64, bool) / alloc, fail oom, io, fs.read, state, diverge :=
-  | summary root name -> match fs.read_dir name with
-    | err cause -> problem name cause
+  | summary root name out -> match fs.read_dir name with
+    | err cause -> problem name cause out
     | ok found  -> (
-      let total := fs.entries (child summary name) (0, true) found;
-      emit (root ∨ ¬summary) name total
+      let prefix := path.join "" (string.view name);
+      let total  := fs.entries (child summary (string.view prefix) out) (0, true) found;
+      emit (root ∨ ¬summary) name total out
     )
 
 let child :
-  bool -> ref string -> (u64, bool) -> fs.file_type -> str ->
+  bool -> str -> mut builder.builder -> (u64, bool) -> fs.file_type -> str ->
     (u64, bool) / alloc, fail oom, io, fs.read, state, diverge :=
-  | summary parent (size, good) _ leaf -> (
-    let name := path.join leaf (string.view parent);
-    let (amount, valid) := visit summary false name;
+  | summary prefix out (size, good) fs.directory leaf -> (
+    let name := "${prefix}${leaf}";
+    let (amount, valid) := directory summary false name out;
+    (size + amount, good ∧ valid)
+  )
+  | summary prefix out (size, good) _ leaf -> (
+    let name := "${prefix}${leaf}";
+    let (amount, valid) := visit summary false name out;
     (size + amount, good ∧ valid)
   )
 
-let emit : bool -> ref string -> (u64, bool) -> (u64, bool) / alloc, fail oom, io :=
-  | false _ total -> total
-  | true name (size, good) -> match host.print "${size}\t${name}\n" with
-    | ok () -> (size, good)
-    | err _ -> (size, false)
+let emit :
+  bool -> ref string -> (u64, bool) -> mut builder.builder ->
+    (u64, bool) / alloc, fail oom, io, state :=
+  | false _ total _ -> total
+  | true name (size, good) out -> (
+    builder.add_u64 size out;
+    builder.add     "\t" out;
+    builder.add (string.view name) out;
+    builder.add "\n" out;
+    match builder.len out < 65536 with
+      | true  -> (size, good)
+      | false -> (size, good ∧ flush out)
+  )
 
 let operand :
-  bool -> str -> bool -> (u64, bool) / alloc, fail oom, io, fs.read, state, diverge :=
-  | summary "/"  _ -> visit summary true "/"
-  | summary name trailing -> match text.drop_end "/" name with
-    | some shorter -> operand summary shorter true
+  bool -> str -> bool -> mut builder.builder ->
+    (u64, bool) / alloc, fail oom, io, fs.read, state, diverge :=
+  | summary "/" _ out -> visit summary true "/" out
+  | summary name trailing out -> match text.drop_end "/" name with
+    | some shorter -> operand summary shorter true out
     | none -> match trailing with
-      | false -> visit summary true "${name}"
+      | false -> visit summary true "${name}" out
       | true  -> match fs.symlink_metadata "${name}" with
-        | err cause -> problem "${name}" cause
+        | err cause -> problem "${name}" cause out
         | ok info   -> match info.kind with
-          | fs.directory -> directory summary true "${name}"
-          | _            -> problem "${name}" host.no_directory
+          | fs.directory -> directory summary true "${name}" out
+          | _            -> problem "${name}" host.no_directory out

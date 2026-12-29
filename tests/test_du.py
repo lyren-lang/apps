@@ -69,6 +69,18 @@ class DiskUsage(unittest.TestCase):
             (self.root / str(i)).write_bytes(b"ab")
         self.assertEqual(self.invoke("-sb"), b"4400\t.\n")
 
+    def test_buffered_many_directories(self):
+        base = self.root / "many"
+        base.mkdir()
+        for i in range(1800):
+            sub = base / f"dir_{i:04d}_with_longer_name_for_buffer_flush"
+            sub.mkdir()
+            (sub / "f").write_bytes(b"x")
+        out = self.invoke("-b", "many")
+        lines = out.splitlines()
+        self.assertEqual(len(lines), 1801)
+        self.assertEqual(lines[-1], b"1800\tmany")
+
     def test_operands_and_missing_path(self):
         (self.root / "-file").write_bytes(b"abc")
         (self.root / "zero").touch()
