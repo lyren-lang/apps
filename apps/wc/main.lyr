@@ -203,25 +203,27 @@ let total_bits : u64 -> u32 :=
 let pair : u8 -> u8 -> u8 -> u8 -> u8 -> u8 -> u8 -> u8 -> u64 :=
   | a b c d e f g h -> (u64 (half a b c d) | (u64 (half e f g h) << 32))
 
-let line_hits : u64 -> u64 :=
-  | x -> nonzero (x ^ 0x0a0a0a0a0a0a0a0a) ^ ones
+// With the high bit clear, adding 127 never carries into the next byte.
+let ascii_misses : u64 -> u64 :=
+  | x -> ((x + low_bits) & high_bits) >> 7
 
 let newlines : u32 -> u32 -> bytes -> u32 :=
   | left n data when 31 < left ∧ 31 < slice.len data -> (
-    let a := line_hits (
-      pair data[0] data[1] data[2] data[3] data[4] data[5] data[6] data[7]
-    );
-    let b := line_hits (
+    let a := (pair data[0] data[1] data[2] data[3] data[4] data[5] data[6] data[7])
+      ^ 0x0a0a0a0a0a0a0a0a;
+    let b := (
       pair data[8] data[9] data[10] data[11] data[12] data[13] data[14] data[15]
-    );
-    let c := line_hits (
+    ) ^ 0x0a0a0a0a0a0a0a0a;
+    let c := (
       pair data[16] data[17] data[18] data[19] data[20] data[21] data[22] data[23]
-    );
-    let d := line_hits (
+    ) ^ 0x0a0a0a0a0a0a0a0a;
+    let d := (
       pair data[24] data[25] data[26] data[27] data[28] data[29] data[30] data[31]
-    );
-    let hits := (a + b) + (c + d);
-    newlines (left - 32) (n + total_bits hits) data[32..slice.len data]
+    ) ^ 0x0a0a0a0a0a0a0a0a;
+    let miss := match (a | b | c | d) & high_bits with
+      | 0 -> (ascii_misses a + ascii_misses b) + (ascii_misses c + ascii_misses d)
+      | _ -> (nonzero a + nonzero b) + (nonzero c + nonzero d);
+    newlines (left - 32) (n + 32 - total_bits miss) data[32..slice.len data]
   )
   | _ n data -> tail_lines 0 n data
 
