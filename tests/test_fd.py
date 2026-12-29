@@ -136,6 +136,37 @@ class FinderTests(unittest.TestCase):
             (folder / name).touch()
         self.assertEqual(self.paths(".", "many"), ["many/" + name for name in names])
 
+    def test_output_spans_directories(self):
+        expected = []
+        for directory in ("left", "right"):
+            folder = self.root / directory
+            folder.mkdir()
+            for n in range(200):
+                name = f"entry-{n:03}-" + "雪" * 60
+                (folder / name).touch()
+                expected.append(f"{directory}/{name}")
+        self.assertEqual(self.paths("^entry-"), expected)
+
+    def test_prior_matches_survive_a_directory_read_error(self):
+        root = self.root / "walk"
+        child = root / "blocked"
+        child.mkdir(parents=True)
+        (root / "found").touch()
+        self.addCleanup(child.chmod, 0o700)
+        child.chmod(0)
+        if os.access(child, os.R_OK):
+            self.skipTest("This user can still read the directory")
+        result = subprocess.run(
+            [LFD, "-t", "f", ".", "walk"],
+            cwd=self.root,
+            capture_output=True,
+            timeout=10,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, b"walk/found\n")
+        self.assertTrue(result.stderr.startswith(b"lfd: "))
+
     def test_write_failure(self):
         with open(os.devnull, "rb") as read_only:
             result = subprocess.run(
