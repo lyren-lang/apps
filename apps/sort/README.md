@@ -22,10 +22,21 @@ printf '10\n2\n02\n' | .work/bin/lsort -nu
 - `--help` prints usage. Argument, I/O and arena allocation errors return 2.
 
 The sort is single-threaded and accepts only `--parallel=1`. A stable radix
-sort partitions record offsets by byte, skipping common prefixes. Small
-groups and deep partitions use stable merge sort. Numeric keys use a
-saturating integer prefix with exact decimal comparisons for ties.
+sort alternates between two record tables, skipping common prefixes and
+copying a finished group back only if it ends in the spare table. Stable
+insertion sort handles short runs, with merge sort for larger runs below
+the radix threshold or beyond the depth limit. Lexical comparisons read
+four bytes at a time within each record and compare the tail byte by byte.
+For plain integers with a single spelling per value, lsort can keep a
+count and one input slice per key. Numeric order follows the table keys.
+Lexical order still compares the bytes, sorting just the distinct slices
+and repeating each as needed. The table uses 64 to 262,144 slots according
+to input size. If the key range exceeds the table or a record needs decimal
+or tie handling, the whole input goes through the general sort. For numeric
+order it uses a saturating integer prefix and compares decimals exactly
+for ties.
 
 The input, two record tables and buffered output must fit a 512 MiB arena.
+The numeric count table has a separate 8 MiB arena.
 Capacity growth and the longest record affect the usable input size.
 There is no disk spill, multi-file merge, locale collation or field selection.

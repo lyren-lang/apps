@@ -56,6 +56,81 @@ class SortTests(unittest.TestCase):
         rows = [b"a" * i for i in range(180, 0, -1)]
         self.check_output(lines(rows), lines(sorted(rows)))
 
+    def test_mixed_partition_depths(self):
+        rows = [b"", b"z", b"z\0", b"z\xff"]
+        for depth in (1, 2, 3, 4, 7, 64, 129):
+            prefix = bytes([depth]) * depth
+            rows.extend([prefix] * 60)
+            rows.extend(prefix + bytes([i]) for i in range(255) if i != 10)
+        random.Random(419).shuffle(rows)
+        data = lines(rows) + b"last"
+        rows.append(b"last")
+        self.check_output(data, lines(sorted(rows)))
+        self.check_output(data, lines(sorted(set(rows), reverse=True)), "-ru")
+
+    def test_word_boundaries(self):
+        for n in range(12):
+            prefix = b"\x8a" * n
+            rows = [prefix + tail for tail in (b"\xff", b"\x00", b"", b"\x0b", b"\r")]
+            self.check_output(lines(rows).rstrip(b"\n"), lines(sorted(rows)))
+
+    def test_dense_integers(self):
+        rng = random.Random(17)
+        for offset in (-999999999, -11, 0, 999999976):
+            numbers = [offset + rng.randrange(24) for _ in range(2049)]
+            data = b"\n".join(str(n).encode() for n in numbers)
+            for flags in ("-n", "-nr", "-nu", "-nru"):
+                expected = sorted(
+                    set(numbers) if "u" in flags else numbers, reverse="r" in flags
+                )
+                self.check_output(data, lines(str(n).encode() for n in expected), flags)
+
+    def test_lexical_order_of_repeated_numbers(self):
+        rows = [b"10", b"1", b"2", b"0", b"-9", b"-1", b"-11", b"11"] * 600
+        data = lines(rows)
+        self.check_output(data, lines(sorted(rows)), "-")
+        self.check_output(data, lines(sorted(rows, reverse=True)), "-r")
+        self.check_output(data, lines(sorted(set(rows))), "-u")
+        self.check_output(data, lines(sorted(set(rows), reverse=True)), "-ru")
+        mixed = rows + [b"01", b"-0", b"1.0", b"1 "]
+        self.check_output(lines(mixed), lines(sorted(set(mixed))), "-u")
+
+    def test_signed_range_and_repeated_output(self):
+        for high in (62, 63, 64):
+            values = [high, -1, 0, high, -1, 1]
+            data = lines(str(n).encode() for n in values)
+            self.check_output(
+                data, lines(str(n).encode() for n in sorted(values)), "-n"
+            )
+            self.check_output(data, f"{high}\n1\n0\n-1\n".encode(), "-nru")
+        repeated = b"-1\n" * 70000
+        self.check_output(repeated, repeated, "-n")
+        self.check_output(repeated, b"-1\n", "-nu")
+
+    def test_first_non_integer_after_plain_records(self):
+        prefix = [b"2", b"0", b"-1"] * 300
+        for value in (b"", b"-", b"-0", b"+1", b"00", b".0", b" ", b"0suffix"):
+            rows = prefix + [value, b"-2", b"2.50"]
+            expected = [b"-2"] + [b"-1"] * 300 + sorted([b"0"] * 300 + [value])
+            self.check_output(
+                lines(rows), lines(expected + [b"2"] * 300 + [b"2.50"]), "-n"
+            )
+            self.check_output(lines(rows), b"2.50\n2\n0\n-1\n-2\n", "-nru")
+        for value in (b" 2", b"02", b"2 ", b"2.00", b"2z"):
+            self.check_output(lines(prefix + [value]), b"-1\n0\n2\n", "-nu")
+        extra = [b"1000000000", b"1000000001", b"12345678901234567890"]
+        ordered = [b"-1"] * 300 + [b"0"] * 300 + [b"2"] * 300 + extra
+        self.check_output(lines(prefix + extra[::-1]), lines(ordered), "-n")
+
+    def test_numeric_partition_ties(self):
+        first = [b"-99999999999", b"-.01", b"-0", b"2", b"99999999999"]
+        later = [b"-099999999999", b"-0.010", b"none", b"02.0", b"99999999999.0"]
+        data = lines((first + later) * 100) + b"2.0001"
+        self.check_output(data, lines(first[:4] + [b"2.0001", first[4]]), "-nu")
+        self.check_output(
+            data, lines([first[4], b"2.0001", *reversed(first[:4])]), "-nru"
+        )
+
     def test_numeric(self):
         ordered = [
             b"-9999999999999999999999",
@@ -97,7 +172,14 @@ class SortTests(unittest.TestCase):
 
     def test_errors(self):
         with tempfile.TemporaryDirectory() as tmp:
-            for args in [("-x",), ("--parallel=2",), ("-", "-"), ("missing",), (tmp,)]:
+            for args in [
+                ("-x",),
+                ("-nrux",),
+                ("--parallel=2",),
+                ("-", "-"),
+                ("missing",),
+                (tmp,),
+            ]:
                 with self.subTest(args=args):
                     proc = invoke(*args, cwd=tmp)
                     self.assertEqual(proc.returncode, 2)

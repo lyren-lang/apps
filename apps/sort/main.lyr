@@ -4,13 +4,14 @@ let env.std.(
   host.(exit, failure, success),
   vec,
 )
+
 let env.core.(
   array.(array, slice, vec),
   bool.(bool, decide_bool, false, true),
   effect.(attempt, diverge, fail, state),
   failure.(bounds, oom),
   mem.(alloc, arena, mut, ref, stack),
-  num.(u8, u32),
+  num.(u8, u32, u64),
   option.(none, option, some),
   result.(err, ok),
   text.(bytes, str, string),
@@ -90,15 +91,33 @@ let is_flag : bytes -> bool :=
   | xs when 1 < slice.len xs -> decide_bool (xs[0] = 45)
   | _                        -> false
 
+// Numeric rows cache a comparison key. Lexical rows use the same word
+// for the number of byte-identical copies to emit.
 let row := (
   start : u32,
   stop  : u32,
   key   : u32
 )
 
-let end_line : bytes -> u32 -> u32 / diverge :=
-  | data i when i < slice.len data ∧ decide_bool (data[i] = 10) = false ->
-    end_line data (i + 1)
+let word : bytes -> u32 -> u32 / fail bounds :=
+  | data i -> (
+    let high := (u32 data[i] << 24) | (u32 data[i + 1] << 16);
+    (high | (u32 data[i + 2] << 8) | u32 data[i + 3])
+  )
+
+let end_line : bytes -> u32 -> u32 / fail bounds, diverge :=
+  | data i when i + 7 < slice.len data -> (
+    let block := u64 (word data i) | (u64 (word data (i + 4)) << 32);
+    let x     := block ^ 0x0a0a0a0a0a0a0a0a;
+    match (x - 0x0101010101010101) & (x ^ 0xffffffffffffffff) & 0x8080808080808080 with
+      | 0 -> end_line data (i + 8)
+      | _ -> line_tail data i
+  )
+  | data i -> line_tail data i
+
+let line_tail : bytes -> u32 -> u32 / diverge :=
+  | data i when i < slice.len data ∧ (decide_bool (data[i] = 10) = false) ->
+    line_tail data (i + 1)
   | _ i -> i
 
 let collect :
@@ -107,7 +126,7 @@ let collect :
   | data mode i rows when i < slice.len data -> (
     let stop := end_line data i;
     let key  := match mode with
-      | 0 -> 0
+      | 0 -> 1
       | _ -> number_key data i;
     match vec.push (row (start := i, stop := stop, key := key)) rows with
       | err _ -> fail (oom ())
@@ -115,19 +134,141 @@ let collect :
   )
   | _ _ _ _ -> ()
 
+// A plain integer has one spelling. Keep its count and an input slice,
+// so equal rows can be printed without storing or moving each one.
+// As long as high - low fits the mask, no two keys share a slot.
+let bin := (
+  start : u32,
+  stop  : u32,
+  count : u32
+)
+
+let empty : u32 -> bin :=
+  | _ -> bin (start := 0, stop := 0, count := 0)
+
+let capacity : u32 -> u32 -> u32 / diverge :=
+  | n k when 16 * k < n ∧ k < 262144 -> capacity n (2 * k)
+  | _ k -> k
+
+let frequencies :
+  bytes -> u32 -> u32 -> u32 -> u32 -> mut (vec bin) ->
+    (u32, u32) / fail bounds, state, diverge :=
+  | data i low high mask bins when i < slice.len data -> (
+    let start := match data[i] with
+      | 45 -> i + 1
+      | _  -> i;
+    let (n, end) := integer data start 0;
+    match data[end] with
+      | 10
+        when start < slice.len data
+          ∧ start < end
+          ∧ (48 < data[start] ∨ decide_bool (end = i + 1)) -> (
+            let key := match data[i] with
+              | 45 -> 2147483648 - n
+              | _  -> 2147483648 + n;
+            let lo := match key < low with
+              | true  -> key
+              | false -> low;
+            let hi := match high < key with
+              | true  -> key
+              | false -> high;
+            match hi - lo with
+              | width when mask < width -> (0, 0)
+              | _ -> (
+                let slot := key & mask;
+                bins[slot] := bin (
+                  start := i,
+                  stop  := end + 1,
+                  count := bins[slot].count + 1
+                );
+                frequencies data (end + 1) lo hi mask bins
+              )
+          )
+      | _ -> (0, 0)
+  )
+  | _ _ low high _ _ -> (low, high)
+
 let sort : u32 -> bytes -> exit / alloc, fail oom, fail bounds, io, state, diverge :=
   | flags data -> (
-    let rows   := mut (vec.empty_in desk ());
-    let spare  := mut (vec.empty_in desk ());
+    let table := arena 8388608;
+    let bins  := mut (vec.empty_in table ());
+    let size  := capacity (slice.len data) 64;
+    vec.grow size empty bins;
+    let (low, high) := frequencies data 0 4294967295 0 (size - 1) bins;
     let output := mut (vec.empty_in desk ());
-    collect data (flags & 1) 0 rows;
-    match vec.append (vec.view rows) spare with
+    match high with
+      | n when 0 < n ∧ (flags & 1 = 1) ->
+        ordered data flags low high (vec.view bins) output
+      | _ -> (
+        let rows  := mut (vec.empty_in desk ());
+        let spare := mut (vec.empty_in desk ());
+        match high with
+          | 0 -> collect data (flags & 1) 0 rows
+          | _ -> distinct (vec.view bins) 0 rows;
+        match vec.append (vec.view rows) spare with
+          | err _ -> fail (oom ())
+          | ok _  -> ();
+        radix data flags 0 (vec.len rows) 0 false rows spare;
+        emit data flags (vec.view rows) 0 output
+      )
+  )
+
+let distinct :
+  slice bin -> u32 -> mut (vec row) -> () / alloc, fail oom, state, diverge :=
+  | bins i rows when i < slice.len bins -> (
+    let item := bins[i];
+    match item.count with
+      | 0 -> distinct bins (i + 1) rows
+      | n -> (
+        let one := row (start := item.start, stop := item.stop - 1, key := n);
+        match vec.push one rows with
+          | err _ -> fail (oom ())
+          | ok _  -> distinct bins (i + 1) rows
+      )
+  )
+  | _ _ _ -> ()
+
+let copies :
+  bytes -> u32 -> mut (vec u8) -> bool / alloc, fail oom, io, state, diverge :=
+  | _ 0 _ -> true
+  | line n out -> (
+    match vec.append line out with
       | err _ -> fail (oom ())
       | ok _  -> ();
-    let n := vec.len rows;
-    radix data flags 0 n 0 rows spare;
-    emit data flags (vec.view rows) 0 output
+    match vec.len out with
+      | size when size < 65536 -> copies line (n - 1) out
+      | _ -> match host.write_output (vec.view out) with
+        | err _ -> false
+        | ok _  -> (
+          vec.truncate 0 out;
+          copies line (n - 1) out
+        )
   )
+
+let flushed : ref (vec u8) -> exit / io :=
+  | out -> match host.write_output (vec.view out) with
+    | err _ -> problem "lsort: output error"
+    | ok _  -> success
+
+let ordered :
+  bytes -> u32 -> u32 -> u32 -> slice bin -> mut (vec u8) ->
+    exit / alloc, fail oom, fail bounds, io, state, diverge :=
+  | data flags low high bins out when low ≤ high -> (
+    let key := match flags & 2 with
+      | 0 -> low
+      | _ -> high;
+    let item := bins[key & (slice.len bins - 1)];
+    let n    := match item.count with
+      | 0 -> 0
+      | _ when flags & 4 = 4 -> 1
+      | count                -> count;
+    match copies data[item.start..item.stop] n out with
+      | false -> problem "lsort: output error"
+      | true  -> match flags & 2 with
+        | 0 -> ordered data flags (low + 1) high bins out
+        | _ -> ordered data flags low (high - 1) bins out
+  )
+  | _ _ _ _ _ out -> flushed out
 
 let emit :
   bytes -> u32 -> slice row -> u32 -> mut (vec u8) ->
@@ -140,23 +281,16 @@ let emit :
     let skip := match flags & 4 with
       | 4 when 0 < j -> same data flags item rows[j - 1]
       | _            -> false;
+    let repeat := match flags & 5 with
+      | 0 -> item.key
+      | _ -> 1;
     match skip with
-      | true  -> ()
-      | false -> match vec.append data[item.start..item.stop + 1] out with
-        | err _ -> fail (oom ())
-        | ok _  -> ();
-    match vec.len out with
-      | n when n < 65536 -> emit data flags rows (i + 1) out
-      | _ -> match host.write_output (vec.view out) with
-        | err _ -> problem "lsort: output error"
-        | ok _  -> (
-          vec.truncate 0 out;
-          emit data flags rows (i + 1) out
-        )
+      | true  -> emit data flags rows (i + 1) out
+      | false -> match copies data[item.start..item.stop + 1] repeat out with
+        | false -> problem "lsort: output error"
+        | true  -> emit data flags rows (i + 1) out
   )
-  | _ _ _ _ out -> match host.write_output (vec.view out) with
-    | err _ -> problem "lsort: output error"
-    | ok _  -> success
+  | _ _ _ _ out -> flushed out
 
 let bucket : bytes -> u32 -> u32 -> row -> u32 / fail bounds :=
   | _ flags depth item when flags & 1 = 1 -> (item.key >> ((24 - depth * 8) & 31)) & 255
@@ -203,15 +337,27 @@ let restore :
   )
   | _ _ _ _ -> ()
 
-let radix :
-  bytes -> u32 -> u32 -> u32 -> u32 -> mut (vec row) -> mut (vec row) ->
+let finish :
+  bool -> u32 -> u32 -> ref (vec row) -> mut (vec row) ->
     () / fail bounds, state, diverge :=
-  | data flags lo hi depth rows spare
+  | true lo hi rows spare -> restore lo hi rows spare
+  | _ _ _ _ _             -> ()
+
+let radix :
+  bytes -> u32 -> u32 -> u32 -> u32 -> bool -> mut (vec row) -> mut (vec row) ->
+    () / fail bounds, state, diverge :=
+  | data flags lo hi depth flipped rows spare when hi - lo < 16 -> (
+    insertion data flags depth lo (lo + 1) hi rows;
+    finish flipped lo hi rows spare
+  )
+  | data flags lo hi depth flipped rows spare
     when hi - lo < 48
       ∨ 63 < depth
-      ∨ (decide_bool (flags & 1 = 1) ∧ decide_bool (depth = 4)) ->
-        merge_sort data flags depth lo hi rows spare
-  | data flags lo hi depth rows spare -> (
+      ∨ (decide_bool (flags & 1 = 1) ∧ decide_bool (depth = 4)) -> (
+        merge_sort data flags depth lo hi rows spare;
+        finish flipped lo hi rows spare
+      )
+  | data flags lo hi depth flipped rows spare -> (
     let bins := mut (stack.array u32 257);
     tally data flags depth lo hi rows bins;
     let first := rows[lo];
@@ -219,20 +365,22 @@ let radix :
     match bins[k] with
       | n when n = hi - lo -> (
         match flags & 1 with
-          | 0 when k = 0 -> ()
+          | 0 when k = 0 -> finish flipped lo hi rows spare
           | 0 -> (
             let next := common data first.start (depth + 1) (
               first.stop - first.start
             ) (lo + 1) hi rows;
-            radix data flags lo hi next rows spare
+            radix data flags lo hi next flipped rows spare
           )
-          | _ -> radix data flags lo hi (depth + 1) rows spare
+          | _ -> radix data flags lo hi (depth + 1) flipped rows spare
       )
       | _ -> (
         prefix 0 lo bins;
         scatter data flags depth lo hi rows spare bins;
-        restore lo hi spare rows;
-        groups data flags depth 0 lo bins rows spare
+        let next := match flipped with
+          | true  -> false
+          | false -> true;
+        groups data flags depth 0 lo next bins spare rows
       )
   )
 
@@ -241,13 +389,22 @@ let common :
     u32 / fail bounds, diverge :=
   | data base depth limit i hi rows when i < hi ∧ depth < limit -> (
     let item := rows[i];
-    let n    := shared data base item.start depth limit;
+    let stop := match item.stop - item.start with
+      | length when length < limit -> length
+      | _                          -> limit;
+    let n := shared data base item.start depth stop;
     common data base depth n (i + 1) hi rows
   )
   | _ _ _ limit _ _ _ -> limit
 
 let shared : bytes -> u32 -> u32 -> u32 -> u32 -> u32 / fail bounds, diverge :=
-  | data base start i limit when i < limit -> (
+  | data base start i limit when i + 3 < limit -> (
+    let b := word data (start + i);
+    match word data (base + i) with
+      | a when a = b -> shared data base start (i + 4) limit
+      | _            -> shared data base start i (i + 3)
+  )
+  | data base start i limit when i < limit     -> (
     let a := data[base  + i];
     let b := data[start + i];
     match a with
@@ -257,22 +414,51 @@ let shared : bytes -> u32 -> u32 -> u32 -> u32 -> u32 / fail bounds, diverge :=
   | _ _ _ i _ -> i
 
 let groups :
-  bytes -> u32 -> u32 -> u32 -> u32 -> ref (array u32 257) -> mut (vec row) ->
+  bytes -> u32 -> u32 -> u32 -> u32 -> bool -> ref (array u32 257) -> mut (vec row) ->
     mut (vec row) -> () / fail bounds, state, diverge :=
-  | data flags depth k lo bins rows spare when k < 257 -> (
+  | data flags depth k lo flipped bins rows spare when k < 257 -> (
     let hi := bins[k];
     match hi - lo with
-      | _ when decide_bool (k = 0) ∧ decide_bool (flags & 1 = 0) -> ()
-      | n when 1 < n -> radix data flags lo hi (depth + 1) rows spare
-      | _            -> ();
-    groups data flags depth (k + 1) hi bins rows spare
+      | 0 -> ()
+      | 1 -> finish flipped lo hi rows spare
+      | _ when decide_bool (k = 0) ∧ decide_bool (flags & 1 = 0) ->
+        finish flipped lo hi rows spare
+      | _ -> radix data flags lo hi (depth + 1) flipped rows spare;
+    groups data flags depth (k + 1) hi flipped bins rows spare
   )
-  | _ _ _ _ _ _ _ _ -> ()
+  | _ _ _ _ _ _ _ _ _ -> ()
+
+let insertion :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> mut (vec row) ->
+    () / fail bounds, state, diverge :=
+  | data flags depth lo i hi rows when i < hi -> (
+    let item := rows[i];
+    insert data flags depth lo i item rows;
+    insertion data flags depth lo (i + 1) hi rows
+  )
+  | _ _ _ _ _ _ _ -> ()
+
+let insert :
+  bytes -> u32 -> u32 -> u32 -> u32 -> row -> mut (vec row) ->
+    () / fail bounds, state, diverge :=
+  | data flags depth lo i item rows -> (
+    match lo < i ∧ before data flags depth item rows[i - 1] with
+      | true  -> (
+        rows[i] := rows[i - 1];
+        insert data flags depth lo (i - 1) item rows
+      )
+      | false -> (
+        rows[i] := item;
+        ()
+      )
+  )
 
 let merge_sort :
   bytes -> u32 -> u32 -> u32 -> u32 -> mut (vec row) -> mut (vec row) ->
     () / fail bounds, state, diverge :=
-  | data flags depth lo hi rows spare when lo + 1 < hi -> (
+  | data flags depth lo hi rows spare when hi - lo < 12 ->
+    insertion data flags depth lo (lo + 1) hi rows
+  | data flags depth lo hi rows spare when lo + 1 < hi  -> (
     let mid := (lo + hi) >> 1;
     merge_sort data flags depth lo  mid rows spare;
     merge_sort data flags depth mid hi  rows spare;
@@ -303,6 +489,16 @@ let merge :
   )
   | _ _ _ _ _ _ _ _ _ _ -> ()
 
+let compare_lines : bytes -> row -> row -> u32 -> bool / fail bounds, diverge :=
+  | data x y depth when x.start + depth + 3 < x.stop ∧ y.start + depth + 3 < y.stop -> (
+    let a := word data (x.start + depth);
+    let b := word data (y.start + depth);
+    match a with
+      | _ when a = b -> compare_lines data x y (depth + 4)
+      | _            -> a < b
+  )
+  | data x y depth -> lexical data (x.start + depth) (y.start + depth)
+
 let lexical : bytes -> u32 -> u32 -> bool / fail bounds, diverge :=
   | data i j -> (
     let a := data[i];
@@ -325,16 +521,22 @@ let number_key : bytes -> u32 -> u32 / fail bounds, diverge :=
   | data start -> (
     let i := blank_end data start;
     match data[i] with
-      | 45 -> 2147483648 - integer data (i + 1) 0
-      | _  -> 2147483648 + integer data i 0
+      | 45 -> (
+        let (n, _) := integer data (i + 1) 0;
+        2147483648 - n
+      )
+      | _  -> (
+        let (n, _) := integer data i 0;
+        2147483648 + n
+      )
   )
 
 // Saturation keeps integer prefixes ordered. Equal keys still require exact comparison.
-let integer : bytes -> u32 -> u32 -> u32 / fail bounds, diverge :=
+let integer : bytes -> u32 -> u32 -> (u32, u32) / fail bounds, diverge :=
   | data i n -> match data[i] with
-    | d when d  < 48      -> n
-    | d when 57 < d       -> n
-    | _ when 99999999 < n -> 1000000000
+    | d when d  < 48      -> (n, i)
+    | d when 57 < d       -> (n, i)
+    | _ when 99999999 < n -> (1000000000, i)
     | d -> integer data (i + 1) (n * 10 + u32 d - 48)
 
 let decimal := (
@@ -429,7 +631,7 @@ let before : bytes -> u32 -> u32 -> row -> row -> bool / fail bounds, diverge :=
       | equal when flags & 4 = 4 -> false
       | equal -> lexical data x.start y.start
   )
-  | data _ depth x y -> lexical data (x.start + depth) (y.start + depth)
+  | data _ depth x y -> compare_lines data x y depth
 
 let same : bytes -> u32 -> row -> row -> bool / fail bounds, diverge :=
   | data flags x y when flags & 1 = 1 -> (
@@ -437,6 +639,7 @@ let same : bytes -> u32 -> row -> row -> bool / fail bounds, diverge :=
       | equal -> true
       | _     -> false
   )
-  | data _ x y -> match lexical data y.start x.start with
+  | _ _ x y when decide_bool (x.stop - x.start = y.stop - y.start) = false -> false
+  | data _ x y -> match compare_lines data y x 0 with
     | true  -> false
     | false -> true
