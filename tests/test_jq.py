@@ -302,3 +302,18 @@ class JqTests(unittest.TestCase):
         self.assertEqual(
             self.invoke("-r", ".x", data=rows), b"0\na\tb\nnull\n-1\ndone\n"
         )
+
+    def test_skipped_fields_still_validate_literals_and_control_bytes(self):
+        good = (
+            b'{"id":1,"flag":true,"other":false,"none":null,"note":"ok"}\r\n'
+            b'\n{"id":2,"flag":false,"other":true,"none":null,"note":"last"}'
+        )
+        self.assertEqual(self.invoke("-r", ".id", data=good), b"1\n2\n")
+        for bad in (
+            b'{"id":1,"flag":' + b"true"[:-1] + b"}\n",
+            b'{"id":1,"other":' + b"false"[:-1] + b"}\n",
+            b'{"id":1,"none":' + b"null"[:-1] + b"}\n",
+            b'{"id":1,"note":"bad\x01"}\n',
+        ):
+            with self.subTest(bad=bad):
+                self.assertEqual(self.invoke("-r", ".id", data=bad, success=False), b"")

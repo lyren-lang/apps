@@ -368,23 +368,73 @@ let digits : u32 -> i64 -> bytes -> (i64, u32) / diverge :=
     digits (at + 1) (n * 10 + i64 (data[at] & 15)) data
   | at n _ -> (n, at)
 
-let literal : str -> u32 -> str -> u32 / fail string :=
-  | word at s -> match str.slice at (str.len s) s with
-    | ok rest when text.starts word rest -> at + str.len word
-    | _                                  -> fail "literal"
+let match_true : u32 -> bytes -> u32 / fail string :=
+  | at data
+    when at < slice.len data
+      ∧ 3 < slice.len data - at
+      ∧ (data[at + 1] = 114)
+      ∧ (data[at + 2] = 117)
+      ∧ (data[at + 3] = 101) -> at + 4
+  | _ _ -> fail "literal"
 
-let scalar : u32 -> str -> (i64, u32) / fail string, diverge :=
-  | at s -> (
-    let data := str.bytes s;
-    match byte at data with
-      | 34                -> (0, closing (at + 1) data + 1)
-      | 116               -> (0, literal "true"  at s)
-      | 102               -> (0, literal "false" at s)
-      | 110               -> (0, literal "null"  at s)
-      | 48                -> (0, at + 1)
-      | c when c - 49 < 9 -> digits (at + 1) (i64 (c & 15)) data
-      | _                 -> fail "other value"
-  )
+let match_false : u32 -> bytes -> u32 / fail string :=
+  | at data
+    when at < slice.len data
+      ∧ 4 < slice.len data - at
+      ∧ (data[at + 1] = 97)
+      ∧ (data[at + 2] = 108)
+      ∧ (data[at + 3] = 115)
+      ∧ (data[at + 4] = 101) -> at + 5
+  | _ _ -> fail "literal"
+
+let match_null : u32 -> bytes -> u32 / fail string :=
+  | at data
+    when at < slice.len data
+      ∧ 3 < slice.len data - at
+      ∧ (data[at + 1] = 117)
+      ∧ (data[at + 2] = 108)
+      ∧ (data[at + 3] = 108) -> at + 4
+  | _ _ -> fail "literal"
+
+let skip_digits : u32 -> bytes -> u32 / diverge :=
+  | at data when at < slice.len data ∧ data[at] - 48 < 10 -> skip_digits (at + 1) data
+  | at _ -> at
+
+let skip_scalar : u32 -> bytes -> u32 / fail string, diverge :=
+  | at data -> match byte at data with
+    | 34                -> closing (at + 1) data + 1
+    | 116               -> match_true  at data
+    | 102               -> match_false at data
+    | 110               -> match_null  at data
+    | 48                -> at + 1
+    | c when c - 49 < 9 -> skip_digits (at + 1) data
+    | _                 -> fail "other value"
+
+let scalar : u32 -> bytes -> (i64, u32) / fail string, diverge :=
+  | at data -> match byte at data with
+    | 34                -> (0, closing (at + 1) data + 1)
+    | 116               -> (0, match_true  at data)
+    | 102               -> (0, match_false at data)
+    | 110               -> (0, match_null  at data)
+    | 48                -> (0, at + 1)
+    | c when c - 49 < 9 -> digits (at + 1) (i64 (c & 15)) data
+    | _                 -> fail "other value"
+
+let slot_bit : str -> u64 :=
+  | k -> (u64 1) << (slot 0 (str.len k) (str.bytes k) & 63)
+
+let keys_mask : ref (list string) -> u64 -> u64 :=
+  | nil acc              -> acc
+  | (cons (k, rest)) acc -> keys_mask rest (acc | slot_bit (string.view k))
+
+let stages_mask : ref (list stage) -> u64 -> u64 :=
+  | nil acc -> acc
+  | (cons (project keys, nil)) acc               -> keys_mask keys acc
+  | (cons (path (cons (field k, nil)), nil)) acc -> (acc | slot_bit (string.view k))
+  | (cons (select (cons (field k, nil), _, _), rest)) acc ->
+    stages_mask rest (acc | slot_bit (string.view k))
+  | (cons (each nil, rest)) acc -> stages_mask rest acc
+  | _ acc -> 0xffffffffffffffff
 
 let span := (
   name   : u32,
@@ -401,10 +451,14 @@ let expect : u8 -> u32 -> bytes -> () / fail string :=
   | c at data when byte at data = c -> ()
   | _ _ _ -> fail "delimiter"
 
+let ws : bool -> u32 -> bytes -> u32 / diverge :=
+  | true at data  -> solid at data
+  | false at data -> line_end_ws at data
+
 let scan_fields :
-  u64 -> u32 -> str -> mut (vec span) ->
+  bool -> u64 -> u64 -> u32 -> str -> mut (vec span) ->
     (u64, u32) / fail bounds, fail string, state, diverge :=
-  | seen at s table -> (
+  | allow_nl wanted seen at s table -> (
     let data := str.bytes s;
     expect 34 at data;
     let stop := closing (at + 1) data;
@@ -413,34 +467,58 @@ let scan_fields :
     match seen & tag with
       | 0 -> ()
       | _ -> fail "possible duplicate";
-    let colon := solid (stop + 1) data;
-    expect 58 colon data;
-    let start := solid (colon + 1) data;
-    let (n, end) := scalar start s;
-    table[k] := span (
-      name   := at + 1,
-      stop   := stop,
-      start  := start,
-      end    := end,
-      number := n
-    );
-    let next := solid end data;
+    let colon := match byte (stop + 1) data with
+      | 58 -> stop + 1
+      | _  -> (
+        let c := ws allow_nl (stop + 1) data;
+        expect 58 c data;
+        c
+      );
+    let start := match byte (colon + 1) data with
+      | c when 32 < c -> colon + 1
+      | _             -> ws allow_nl (colon + 1) data;
+    let end := match wanted & tag with
+      | 0 -> skip_scalar start data
+      | _ -> (
+        let (n, e) := scalar start data;
+        table[k] := span (
+          name   := at + 1,
+          stop   := stop,
+          start  := start,
+          end    := e,
+          number := n
+        );
+        e
+      );
+    let next := match byte end data with
+      | c when 32 < c -> end
+      | _             -> ws allow_nl end data;
     match byte next data with
       | 125 -> ((seen | tag), next + 1)
-      | 44  -> scan_fields (seen | tag) (solid (next + 1) data) s table
+      | 44  -> (
+        let after := match byte (next + 1) data with
+          | 34 -> next + 1
+          | _  -> ws allow_nl (next + 1) data;
+        scan_fields allow_nl wanted (seen | tag) after s table
+      )
       | _   -> fail "object delimiter"
   )
 
 let record :
-  u32 -> bool -> str -> mut (vec span) -> (u64, u32) / fail string, state, diverge :=
-  | at whole s table -> (
+  u64 -> u32 -> bool -> str -> mut (vec span) ->
+    (u64, u32) / fail string, state, diverge :=
+  | wanted at whole s table -> (
     let data  := str.bytes s;
-    let start := solid at data;
+    let start := match byte at data with
+      | 123 -> at
+      | _   -> solid at data;
     expect 123 start data;
-    let from := solid (start + 1) data;
+    let from := match byte (start + 1) data with
+      | c when 32 < c -> start + 1
+      | _             -> solid (start + 1) data;
     let (seen, end) := match byte from data with
       | 125 -> (0, from + 1)
-      | _   -> match with (attempt bounds) (scan_fields 0 from s table) with
+      | _   -> match with (attempt bounds) (scan_fields true wanted 0 from s table) with
         | ok pair -> pair
         | err _   -> fail "slot";
     let next := solid end data;
@@ -514,23 +592,24 @@ let format := (
 )
 
 let input :
-  ref mode -> ref (list stage) -> bool -> format -> mut (vec span) ->
+  ref mode -> ref (list stage) -> bool -> u64 -> format -> mut (vec span) ->
     mut builder.builder -> () -> str ->
     () / io, state, alloc, fail oom, fail string, diverge :=
-  | m steps true form table page () s  -> (
-    match with (attempt string) (record 0 true s table) with
+  | m steps true wanted form table page () s  -> (
+    match with (attempt string) (record wanted 0 true s table) with
       | ok (seen, _) -> (
         render m steps s seen table page;
         drain page
       )
-      | err _ -> input m steps false form table page () s
+      | err _ -> input m steps false wanted form table page () s
   )
-  | m steps _ document table page () s -> (
+  | m steps _ wanted document table page () s -> (
     match with (attempt string) (read_json s) with
       | ok x  -> run m steps x page
-      | err _ -> text.lines (input m steps (simple steps) json_line table page) () s
+      | err _ ->
+        text.lines (input m steps (simple steps) wanted json_line table page) () s
   )
-  | m steps _ json_line _ page () s    -> match text.trim_start s with
+  | m steps _ _ json_line _ page () s -> match text.trim_start s with
     | "" -> ()
     | _  -> run m steps (read_json s) page
 
@@ -543,11 +622,11 @@ let phase := (
 )
 
 let items :
-  ref mode -> ref (list stage) -> str -> u32 -> phase -> mut (vec span) ->
+  ref mode -> ref (list stage) -> u64 -> str -> u32 -> phase -> mut (vec span) ->
     mut builder.builder -> phase / io, state, alloc, fail oom, fail string, diverge :=
-  | m steps s from status table page -> (
+  | m steps wanted s from status table page -> (
     let data := str.bytes s;
-    let (seen, next) := record from false s table;
+    let (seen, next) := record wanted from false s table;
     let progress := match status with
       | paused _ -> status
       | pending when 65536 ≤ builder.len page -> paused from
@@ -564,31 +643,87 @@ let items :
           | at when at = str.len s -> progress
           | _                      -> fail "trailing data"
       )
-      | 44 -> items m steps s (next + 1) progress table page
+      | 44 -> items m steps wanted s (next + 1) progress table page
       | _  -> fail "array delimiter"
   )
+
+let line_end_ws : u32 -> bytes -> u32 / diverge :=
+  | at data when at < slice.len data -> (
+    match data[at] with
+      | c when (c = 32) ∨ (c = 9) ∨ (c = 13) -> line_end_ws (at + 1) data
+      | _                                    -> at
+  )
+  | at _ -> at
+
+let record_line :
+  u64 -> u32 -> str -> mut (vec span) -> (u64, u32) / fail string, state, diverge :=
+  | wanted at s table -> (
+    let data := str.bytes s;
+    expect 123 at data;
+    let from := match byte (at + 1) data with
+      | c when 32 < c -> at + 1
+      | _             -> line_end_ws (at + 1) data;
+    let (seen, end) := match byte from data with
+      | 125 -> (0, from + 1)
+      | _ -> match with (attempt bounds) (scan_fields false wanted 0 from s table) with
+        | ok pair -> pair
+        | err _   -> fail "slot";
+    let eol := match byte end data with
+      | 10 -> end
+      | _  -> line_end_ws end data;
+    match byte eol data with
+      | 10 -> (seen, solid (eol + 1) data)
+      | _ when eol = str.len s -> (seen, eol)
+      | _                      -> fail "trailing data"
+  )
+
+let ndjson_loop :
+  ref mode -> ref (list stage) -> u64 -> str -> u32 -> bool -> mut (vec span) ->
+    mut builder.builder -> () / io, state, alloc, fail oom, fail string, diverge :=
+  | m steps wanted s at first table page when at < str.len s -> (
+    match with (attempt string) (record_line wanted at s table) with
+      | ok (seen, next)  -> (
+        render m steps s seen table page;
+        drain page;
+        ndjson_loop m steps wanted s next false table page
+      )
+      | err _ when first -> (
+        builder.clear page;
+        input m steps false wanted document table page () s
+      )
+      | err _ ->
+        text.lines (
+          input m steps true wanted json_line table page
+        ) () (piece at (str.len s) s)
+  )
+  | _ _ _ _ _ _ _ _ -> ()
 
 let execute :
   ref mode -> ref (list stage) -> str -> mut (vec span) -> mut builder.builder ->
     () / io, state, alloc, fail oom, fail string, diverge :=
   | m steps s table page -> (
-    let data := str.bytes s;
-    let at   := solid 0 data;
+    let data   := str.bytes s;
+    let at     := solid 0 data;
+    let wanted := stages_mask steps 0;
     match steps with
       | cons (each nil, rest) when simple rest ∧ decide_bool (byte at data = 91) -> (
-        match with (attempt string) (items m rest s (at + 1) pending table page) with
+        match with (
+          attempt string
+        ) (items m rest wanted s (at + 1) pending table page) with
           | ok (paused from) -> (
             flush page;
-            let _ := items m rest s from writing table page;
+            let _ := items m rest wanted s from writing table page;
             ()
           )
           | ok _  -> ()
           | err _ -> (
             builder.clear page;
-            input m steps (simple steps) document table page () s
+            input m steps (simple steps) wanted document table page () s
           )
       )
-      | _ -> input m steps (simple steps) document table page () s
+      | _ when simple steps ∧ decide_bool (byte at data = 123) ->
+        ndjson_loop m steps wanted s at true table page
+      | _ -> input m steps (simple steps) wanted document table page () s
   )
 
 let process :
