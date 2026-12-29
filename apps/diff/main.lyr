@@ -4,16 +4,14 @@ let env.core.(
   effect.(attempt, diverge, fail, state),
   failure.(oom),
   mem.(alloc, arena, mut, ref),
-  num.(u32, u64),
+  num.(u8, u32, u64),
   option.(none, option, some),
   result.(err, ok, result),
   text.(bytes, str, string),
 )
 
 let env.std.(
-  fs, hash, hash_set,
-  hash_set.(hash_set),
-  host, list, text.builder,
+  fs, hash, host, list, text.builder,
   text.builder.(builder),
   list.(cons, list, nil),
   num.u32, text, text.diff, vec,
@@ -48,23 +46,70 @@ let read :
   )
   | path -> fs.read_to_string path
 
-let identity : ref u64 -> u64 :=
-  | value -> u64 value
+// A missing bit proves that no equal line occurs in the opposite text.
+// Collisions keep candidates for an exact comparison or the general diff.
+let capacity : u32 -> u32 -> u32 / diverge :=
+  | n k when 16 * k < n ∧ k < 262144 -> capacity n (2 * k)
+  | _ k -> k
 
-let same : ref u64 -> ref u64 -> bool :=
-  | a b -> decide_bool (u64 a = u64 b)
+let clear : u32 -> u64 :=
+  | _ -> 0
 
-let scan : bytes -> u32 -> u64 -> (u32, u64) :=
-  | data i h when i < slice.len data -> (
+let slot : u64 -> u32 -> u32 :=
+  | h size -> u32 (h & 0xffffffff) & (size - 1)
+
+let bit : u64 -> u64 :=
+  | h -> (u64 1) << u32 (h & 63)
+
+let marks : u64 -> u64 :=
+  | h -> (
+    let a := bit (h >> 20) | bit (h >> 26);
+    let b := bit (h >> 32) | bit (h >> 38);
+    let c := bit (h >> 44) | bit (h >> 50);
+    (a | b | c)
+  )
+
+let remember : u64 -> u32 -> mut (vec u64) -> () / state :=
+  | h i seen when i < vec.len seen -> (
+    seen[i] := seen[i] | marks h;
+  )
+  | _ _ _ -> ()
+
+let possible : u64 -> u32 -> slice u64 -> bool :=
+  | h i seen when i < slice.len seen -> (
+    let bits := marks h;
+    decide_bool (seen[i] & bits = bits)
+  )
+  | _ _ _ -> true
+
+let half : u8 -> u8 -> u8 -> u8 -> u32 :=
+  | a b c d -> (u32 a | (u32 b << 8) | (u32 c << 16) | (u32 d << 24))
+
+// A word can span two lines. Stop at the newline so that the next line
+// cannot affect this one's fingerprint.
+let scan : bytes -> u32 -> u64 -> (u32, u64) / diverge :=
+  | data i h when 7 < slice.len data -> (
+    let a    := half data[0] data[1] data[2] data[3];
+    let b    := half data[4] data[5] data[6] data[7];
+    let word := u64 a | (u64 b << 32);
+    let x    := word ^ 0x0a0a0a0a0a0a0a0a;
+    match (x - 0x0101010101010101) & (x ^ 0xffffffffffffffff) & 0x8080808080808080 with
+      | 0 -> scan data[8..slice.len data] (i + 8) ((h ^ word) * 0x9e3779b97f4a7c15)
+      | _ -> tail data 0 i h
+  )
+  | data i h -> tail data 0 i h
+
+let tail : bytes -> u32 -> u32 -> u64 -> (u32, u64) :=
+  | data i pos h when i < slice.len data -> (
     let next := hash.byte data[i] h;
     match data[i] with
-      | 10 -> (i + 1, next)
-      | _  -> scan data (i + 1) next
+      | 10 -> (pos + i + 1, hash.mix next)
+      | _  -> tail data (i + 1) pos next
   )
-  | _ i h -> (i, h)
+  | _ i pos h -> (pos + i, hash.mix h)
 
 let index :
-  bytes -> u32 -> mut (vec u32) -> mut (hash_set u64) ->
+  bytes -> u32 -> mut (vec u32) -> mut (vec u64) ->
     () / alloc, fail oom, state, diverge :=
   | data i starts seen -> (
     match vec.push i starts with
@@ -73,8 +118,8 @@ let index :
     match i < slice.len data with
       | false -> ()
       | true  -> (
-        let (end, h) := scan data i hash.start;
-        hash_set.insert identity same h seen;
+        let (end, h) := scan data[i..slice.len data] i hash.start;
+        remember h (slot h (vec.len seen)) seen;
         index data end starts seen
       )
   )
@@ -87,10 +132,10 @@ let line : str -> slice u32 -> u32 -> str :=
   )
   | _ _ _ -> ""
 
-let skip : str -> slice u32 -> u32 -> ref (hash_set u64) -> u32 / diverge :=
+let skip : str -> slice u32 -> u32 -> slice u64 -> u32 / diverge :=
   | source offsets i other when i < slice.len offsets - 1 -> (
-    let h := hash.text (line source offsets i) hash.start;
-    match hash_set.contains identity same h other with
+    let (_, h) := scan (str.bytes (line source offsets i)) 0 hash.start;
+    match possible h (slot h (slice.len other)) other with
       | false -> skip source offsets (i + 1) other
       | true  -> i
   )
@@ -103,11 +148,11 @@ let edit := (
   y : u32
 )
 
-// A missing hash proves absence. If all remaining lines pair in order, every
-// shortest script must keep every pair, even when the lines repeat.
+// If all remaining lines pair in order, every shortest script must keep
+// every pair, even when the lines repeat.
 let align :
-  str -> str -> slice u32 -> slice u32 -> ref (hash_set u64) -> ref (hash_set u64) ->
-    u32 -> u32 -> list edit -> option (list edit) / alloc, fail oom, diverge :=
+  str -> str -> slice u32 -> slice u32 -> slice u64 -> slice u64 -> u32 -> u32 ->
+    list edit -> option (list edit) / alloc, fail oom, diverge :=
   | old new xs ys first second a b edits
     when a < slice.len xs - 1
       ∧ b < slice.len ys - 1
@@ -201,11 +246,15 @@ let patch :
     let room   := arena 4294967295;
     let xs     := mut (vec.empty_in room ());
     let ys     := mut (vec.empty_in room ());
-    let first  := mut (hash_set.empty_in room);
-    let second := mut (hash_set.empty_in room);
+    let first  := mut (vec.empty_in room ());
+    let second := mut (vec.empty_in room ());
+    vec.grow (capacity (str.len old) 64) clear first;
+    vec.grow (capacity (str.len new) 64) clear second;
     index (str.bytes old) 0 xs first;
     index (str.bytes new) 0 ys second;
-    match align old new (vec.view xs) (vec.view ys) first second 0 0 nil with
+    match align old new (vec.view xs) (vec.view ys) (vec.view first) (
+      vec.view second
+    ) 0 0 nil with
       | none -> diff.unified n (a, old) (b, new)
       | some edits -> (
         let page := mut (builder.empty_in room);

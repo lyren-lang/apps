@@ -70,6 +70,28 @@ class DiffTests(unittest.TestCase):
             b"--- a\n+++ b\n@@ -1,3 +1,3 @@\n+b\n a\n b\n-a\n",
         )
 
+    def test_line_breaks_at_each_byte_of_a_word(self):
+        for width in range(25):
+            line = b"x" * width + b"\n"
+            with self.subTest(width=width):
+                (self.root / "a").write_bytes(line + b"before\n" + line)
+                (self.root / "b").write_bytes(line + b"after\n" + line)
+                self.assertEqual(
+                    self.invoke("-U", "0", "a", "b"),
+                    b"--- a\n+++ b\n@@ -2 +2 @@\n-before\n+after\n",
+                )
+
+    def test_full_words_without_a_final_newline(self):
+        common = "四月ab".encode()
+        self.assertEqual(len(common), 8)
+        (self.root / "a").write_bytes(common + b"\n" + common)
+        self.assertEqual(
+            self.invoke("-U", "0", "a", "-", data=common + b"\n"),
+            b"--- a\n+++ -\n@@ -2 +1,0 @@\n-"
+            + common
+            + b"\n\\ No newline at end of file\n",
+        )
+
     def test_touching_context_and_large_count(self):
         (self.root / "a").write_bytes(b"a\nx\ny\nb\nz\n")
         (self.root / "b").write_bytes(b"A\nx\ny\nB\nz\n")

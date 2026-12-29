@@ -15,11 +15,13 @@ Unified output is the default, with three context lines. Set the count with
 timestamps. Names in headers must fit on one line. Use `--` before paths
 beginning with a dash. A single dash reads standard input.
 
-For unified output, ldiff indexes line starts and hashes each line including
-its line break. A hash missing from the opposite file proves a line cannot
-match. If all other lines match byte for byte in order, that alignment is
-the only shortest one. Otherwise ldiff uses Lyren's `env.std.text.diff.unified`
-to resolve the alignment, including ambiguous repeated lines.
+For unified output, ldiff indexes line starts and builds a Bloom filter
+for each file. The fingerprint includes the line break when present.
+A missing bit proves that the line cannot occur on the other side.
+If all remaining lines match byte for byte in order, that alignment is
+the only shortest one. A collision can only make ldiff check more lines
+or fall back to Lyren's `env.std.text.diff.unified`, which also handles
+ambiguous repeated lines.
 
 Both inputs, the indexes and the patch must fit in memory. Comparing very different
 texts can be expensive. When several shortest edits exist, Lyren can pick
