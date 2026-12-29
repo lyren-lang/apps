@@ -22,12 +22,19 @@ With `-c`, only non-zero counts appear, one per matching file.
 For regex searches, lgrep follows unique incoming byte transitions backwards
 from the accepting state to look for a required suffix. If it finds a fixed
 byte, it precomputes which ASCII bytes can follow it at each of the next
-eight positions. The forward matcher checks every surviving candidate,
-including the rest of a longer suffix. It only needs a match end. For literals
-and fixed suffix bytes, the scanner skips complete ASCII lines without
-the required byte. It stops at every non-ASCII byte to validate the line
-even when the pattern cannot match. Partial lines carry over to the next
-read.
+eight positions. When another position fixes all but at most one bit,
+the scanner advances two views of the input together. Each step tests two
+groups of eight positions. Once either view has fewer than 16 bytes left,
+the scanner checks the remaining literal candidates one at a time. The
+forward matcher checks every surviving candidate, including the rest of a
+longer suffix. If the expression starts with a compulsory byte, matching can skip
+an ASCII prefix without that byte.
+
+For literals and fixed suffix bytes, the scanner skips complete ASCII lines
+without the required byte. An exact literal hit can settle a count without
+locating the start of the line. The scanner still stops at non-ASCII bytes
+to validate the line, even when the pattern cannot match. Partial lines
+carry over to the next read.
 
 Directory searches prefix output with the path and a colon, in filesystem
 order. They include hidden files, apply no ignore rules and skip symlinks
