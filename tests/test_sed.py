@@ -94,7 +94,7 @@ class SedTests(unittest.TestCase):
                     )
 
     def test_first_hit_in_each_byte_position(self):
-        for offset in range(8):
+        for offset in range(16):
             with self.subTest(offset=offset):
                 first = b"x" * offset + b"a\x60ab\x00\xffab\n"
                 last = "燕abc\n".encode()
@@ -102,6 +102,20 @@ class SedTests(unittest.TestCase):
                 self.check_output(["s/ab/Z/g"], data, data.replace(b"ab", b"Z"))
                 self.check_output(["/ab/d"], data, b"miss\n")
                 self.check_output(["-n", "/ab/p"], data, first + last)
+                self.check_output(
+                    ["s/ab/Z/"],
+                    data,
+                    first.replace(b"ab", b"Z", 1)
+                    + b"miss\n"
+                    + last.replace(b"ab", b"Z"),
+                )
+
+    def test_repeated_prefixes_and_adjacent_hits(self):
+        miss = b"a" * 64 + b"\n"
+        hit = b"a" * 31 + b"bab\n"
+        data = miss + hit + b"aba"
+        self.check_output(["-n", "/ab/p"], data, hit + b"aba")
+        self.check_output(["s/ab/Z/g"], data, miss + b"a" * 30 + b"ZZ\nZa")
 
     def test_literal_edits_respect_line_boundaries(self):
         data = b"a\nb\n\nabab\nab"

@@ -54,6 +54,7 @@ let half : u8 -> u8 -> u8 -> u8 -> u32 :=
   | a b c d -> (u32 a | (u32 b << 8) | (u32 c << 16) | (u32 d << 24))
 
 let next_byte : bytes -> u32 -> u8 -> u32 :=
+  | data i mark when i < slice.len data ∧ (data[i] = mark) -> i
   | data i mark when i < slice.len data ->
     locate (slice.len data - i) data[i..slice.len data] i (
       u64 mark * 0x0101010101010101
@@ -62,21 +63,32 @@ let next_byte : bytes -> u32 -> u8 -> u32 :=
 
 // In little-endian order a borrow may mark a later byte as well,
 // but the first set high bit always belongs to a match.
+let marked : u64 -> u32 -> u32 -> u64 :=
+  | pattern a b -> (
+    let x := (u64 a | (u64 b << 32)) ^ pattern;
+    (x - 0x0101010101010101) & (x ^ 0x8080808080808080) & 0x8080808080808080
+  )
+
+let index_of : u64 -> u32 :=
+  | mask -> (
+    // A one in byte k shifts k to the top byte of this sequence.
+    let first := (mask & (0 - mask)) >> 7;
+    u32 (((first * 0x0001020304050607) >> 56) & 7)
+  )
+
 let locate : u32 -> bytes -> u32 -> u64 -> u32 :=
-  | left data i pattern when 7 < left ∧ 7 < slice.len data -> (
-    let a    := half data[0] data[1] data[2] data[3];
-    let b    := half data[4] data[5] data[6] data[7];
-    let x    := (u64 a | (u64 b << 32)) ^ pattern;
-    let mask := (x - 0x0101010101010101)
-      & (x ^ 0xffffffffffffffff)
-      & 0x8080808080808080;
-    match mask with
-      | 0 -> locate (left - 8) data[8..slice.len data] (i + 8) pattern
-      | _ -> (
-        // A one in byte k shifts k to the top byte of this sequence.
-        let first := (mask & (0 - mask)) >> 7;
-        i + u32 (((first * 0x0001020304050607) >> 56) & 7)
+  | left data i pattern when 15 < left ∧ 15 < slice.len data -> (
+    match marked pattern (half data[0] data[1] data[2] data[3]) (
+      half data[4] data[5] data[6] data[7]
+    ) with
+      | 0    -> (
+        match marked pattern (half data[8] data[9] data[10] data[11]) (
+          half data[12] data[13] data[14] data[15]
+        ) with
+          | 0    -> locate (left - 16) data[16..slice.len data] (i + 16) pattern
+          | mask -> i + 8 + index_of mask
       )
+      | mask -> i + index_of mask
   )
   | _ data i pattern -> i + short data 0 (u8 (pattern & 255))
 
