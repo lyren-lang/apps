@@ -106,6 +106,41 @@ class AwkTests(unittest.TestCase):
             b"0\n", "-F", "\n", "{s+=$2} END{print s}", data=b"5\n8\n13\n21\n"
         )
 
+    def test_decimal_width_and_non_digits(self):
+        for value in (
+            b"4294967289",
+            b"4294967290",
+            b"4294967295",
+            b"4294967296",
+            b"9223372036854775807",
+        ):
+            with self.subTest(value=value):
+                self.check_output(
+                    value + b"\n",
+                    "-F|",
+                    "{s+=$2} END{print s}",
+                    data=b"a|" + b"0" * 30 + value + b"\xff8|1",
+                )
+        for byte in (0, 47, 58, 63, 128, 255):
+            for width in range(10):
+                with self.subTest(byte=byte, width=width):
+                    prefix = b"7" * width
+                    self.check_output(
+                        (prefix or b"0") + b"\n",
+                        "-F|",
+                        "{s+=$2} END{print s}",
+                        data=b"x|" + prefix + bytes([byte]) + b"8888|0\n",
+                    )
+
+    def test_decimal_overflow_after_leading_zeroes(self):
+        for value in (b"9223372036854775808", b"18446744073709551616"):
+            result = self.invoke(
+                "-F|", "{s+=$2} END{print s}", data=b"x|000" + value + b"\xff"
+            )
+            self.assertEqual(result.returncode, 2)
+            self.assertEqual(result.stdout, b"")
+            self.assertEqual(result.stderr, b"lawk: integer out of range\n")
+
     def test_integer_prefixes(self):
         self.check_output(
             b"-7\n0\n0\n42\n",

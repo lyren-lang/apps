@@ -91,6 +91,23 @@ let name_end : bytes -> u32 -> u32 / diverge :=
     | 95 -> name_end b (i + 1)
     | _  -> i
 
+// Below this threshold any next decimal digit fits in u32.
+let prefix : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b i n when i < slice.len b -> (
+    match u32 b[i] - 48 with
+      | d when d < 10 ∧ n < 429496729 -> prefix b (i + 1) (n * 10 + d)
+      | _                             -> (n, i)
+  )
+  | _ i n -> (n, i)
+
+let small_digits : bytes -> u32 -> u32 -> (i64, u32) / fail problem, diverge :=
+  | b i n -> (
+    let (x, j) := prefix b i n;
+    match x with
+      | _ when x < 429496729 -> (i64 x, j)
+      | _                    -> digits b j (i64 x)
+  )
+
 let digits : bytes -> u32 -> i64 -> (i64, u32) / fail problem, diverge :=
   | b i value when i < slice.len b -> (
     match b[i] with
@@ -106,7 +123,7 @@ let digits : bytes -> u32 -> i64 -> (i64, u32) / fail problem, diverge :=
 
 let number : bytes -> u32 -> (i64, u32) / fail problem, diverge :=
   | b i -> (
-    let (n, j) := digits b i 0;
+    let (n, j) := small_digits b i 0;
     match j with
       | _ when i = j -> fail syntax
       | _            -> (n, spaces b j)
@@ -297,14 +314,14 @@ let integer : bytes -> i64 / fail problem, diverge :=
     let i := spaces b 0;
     match at b i with
       | 45 -> (
-        let (n, _) := digits b (i + 1) 0;
+        let (n, _) := small_digits b (i + 1) 0;
         0 - n
       )
       | c  -> (
         let start := match c with
           | 43 -> i + 1
           | _  -> i;
-        let (n, _) := digits b start 0;
+        let (n, _) := small_digits b start 0;
         n
       )
   )
@@ -428,7 +445,7 @@ let column_number : bytes -> u32 -> u8 -> (i64, u32) / fail problem, diverge :=
   | b i sep when i < slice.len b -> (
     match b[i] with
       | 10 -> (0, i)
-      | c when 48 ≤ c ∧ c ≤ 57 -> digits b i 0
+      | c when 48 ≤ c ∧ c ≤ 57 -> small_digits b (i + 1) (u32 c - 48)
       | _ -> (
         let j := line_end b i;
         match j with
@@ -445,9 +462,14 @@ let reduce :
     () / io, fail problem, diverge :=
   | p b sep target i nr sum last when i < slice.len b -> (
     let start := seek b i sep target;
-    let (x, stop) := column_number b start sep;
-    let j := line_end b stop;
-    reduce p b sep target (j + 1) (nr + 1) (plus sum x) i
+    let (n, stop) := prefix b start 0;
+    match n with
+      | _ when start < stop ∧ n < 429496729 ∧ sum ≤ 9223372036854775807 - i64 n ->
+        reduce p b sep target (line_end b stop + 1) (nr + 1) (sum + i64 n) i
+      | _ -> (
+        let (x, end) := column_number b start sep;
+        reduce p b sep target (line_end b end + 1) (nr + 1) (plus sum x) i
+      )
   )
   | p b sep _ i nr sum last -> rows p b sep i nr sum (0 < nr) last
 
