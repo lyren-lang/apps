@@ -31,19 +31,21 @@ Omit the command names to build the full set. The binaries have an `l` prefix to
 
 ## Latest verified benchmarks
 
+The [`benchmarks` branch](https://github.com/x-ryoppippi/lyren-apps/tree/benchmarks) holds the latest successful run and its history. CI publishes both platforms together. While a new run is pending or if it fails, the previous results stay visible. Each report names the source commit it measured.
+
 Each row uses its own scale. **Shorter bars mean lower median wall time.** Compare implementations on the same row and runner. The two machines have different CPUs and filesystems. Shared runners add noise, particularly for short processes. The tables include the median absolute deviation (MAD). Each JSON file includes the commands, binary digests, input manifest, output checks, running order and individual samples.
 
 ### Linux · x86-64
 
-[Table](results/linux-x86_64.md) · [Samples](results/linux-x86_64.json)
+[Table](https://github.com/x-ryoppippi/lyren-apps/blob/benchmarks/linux-x86_64.md) · [Samples](https://raw.githubusercontent.com/x-ryoppippi/lyren-apps/benchmarks/linux-x86_64.json)
 
-![Linux CLI benchmark medians](results/linux-x86_64.svg)
+![Linux CLI benchmark medians](https://raw.githubusercontent.com/x-ryoppippi/lyren-apps/benchmarks/linux-x86_64.svg)
 
 ### macOS · Apple silicon
 
-[Table](results/darwin-arm64.md) · [Samples](results/darwin-arm64.json)
+[Table](https://github.com/x-ryoppippi/lyren-apps/blob/benchmarks/darwin-arm64.md) · [Samples](https://raw.githubusercontent.com/x-ryoppippi/lyren-apps/benchmarks/darwin-arm64.json)
 
-![macOS CLI benchmark medians](results/darwin-arm64.svg)
+![macOS CLI benchmark medians](https://raw.githubusercontent.com/x-ryoppippi/lyren-apps/benchmarks/darwin-arm64.svg)
 
 ## Reproduce a comparison
 

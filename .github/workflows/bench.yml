@@ -3,8 +3,6 @@ name: CLI benchmarks
 on:
   push:
     branches: [main]
-    paths-ignore:
-      - results/**
   pull_request:
   workflow_dispatch:
     inputs:
@@ -92,6 +90,7 @@ jobs:
   publish:
     needs: [check, benchmark]
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && !inputs.candidate
+    concurrency: publish-benchmarks
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -101,25 +100,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
-      - name: Check both reports and regenerate the README charts
+      - name: Validate both reports and render the tables and charts
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           for platform in linux-x86_64 darwin-arm64; do
             gh run download "$GITHUB_RUN_ID" -n "cli-$platform" -D "$RUNNER_TEMP/reports"
             python3 -B bench/render.py "$RUNNER_TEMP/reports/$platform.json" \
-              --revision "$GITHUB_SHA" --platform "$platform" --publish results
+              --revision "$GITHUB_SHA" --platform "$platform" --publish "$RUNNER_TEMP/verified"
           done
-      - name: Publish only if this revision is still current
+      - name: Publish the verified reports to the benchmarks branch
         run: |
-          git fetch --no-tags origin main
-          if [[ $(git rev-parse FETCH_HEAD) != "$GITHUB_SHA" ]]; then
-            echo "A newer revision is on main. Keeping its results."
-            exit 0
-          fi
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add -- results/{linux-x86_64,darwin-arm64}.{json,svg,md}
-          git diff --cached --quiet && exit 0
-          git commit -m "bench: publish verified CLI timings for ${GITHUB_SHA:0:12}"
-          git push origin HEAD:main
+          bash bench/publish.sh

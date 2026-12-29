@@ -2,6 +2,7 @@
 
 import io
 import json
+import os
 import subprocess
 import tempfile
 import unittest
@@ -128,6 +129,83 @@ def fixture():
 
 
 class Publication(unittest.TestCase):
+    def test_reports_have_their_own_history(self):
+        with tempfile.TemporaryDirectory(prefix="bench publish ") as tmp:
+            root = Path(tmp)
+            output = root / "verified"
+            output.mkdir()
+            env = {
+                "PATH": os.environ["PATH"],
+                "HOME": tmp,
+                "GIT_CONFIG_NOSYSTEM": "1",
+                "RUNNER_TEMP": tmp,
+            }
+
+            def git(*args):
+                return subprocess.check_output(
+                    ["git", *args], cwd=root, env=env, text=True, stderr=subprocess.PIPE
+                ).strip()
+
+            def publish():
+                subprocess.run(
+                    ["bash", PROJECT / "bench" / "publish.sh"],
+                    cwd=root,
+                    env=env,
+                    capture_output=True,
+                    check=True,
+                )
+
+            def remote(*args):
+                return git("--git-dir=remote.git", *args)
+
+            git("init", "-b", "main")
+            git("init", "--bare", "-b", "main", "remote.git")
+            git("config", "user.name", "Test")
+            git("config", "user.email", "test@example.org")
+            git("remote", "add", "origin", str(root / "remote.git"))
+            source = root / "README.md"
+            source.write_text("source")
+            git("add", "README.md")
+            git("commit", "-m", "source")
+            git("push", "origin", "HEAD:main")
+            env["GITHUB_SHA"] = git("rev-parse", "HEAD")
+            source.write_text("next")
+            git("add", "README.md")
+            index = git("write-tree")
+            names = sorted(
+                f"{host}.{ext}"
+                for host in ("linux-x86_64", "darwin-arm64")
+                for ext in ("md", "svg", "json")
+            )
+            for name in [*names, "unrelated"]:
+                (output / name).write_text("first")
+            publish()
+            first = remote("rev-parse", "benchmarks")
+            self.assertEqual(remote("rev-list", "--parents", "-1", first), first)
+            self.assertEqual(
+                remote("ls-tree", "--name-only", first).splitlines(), names
+            )
+            self.assertEqual(remote("rev-parse", "main"), env["GITHUB_SHA"])
+            self.assertEqual(git("write-tree"), index)
+            publish()
+            self.assertEqual(remote("rev-parse", "benchmarks"), first)
+            report = output / names[0]
+            report.write_text("second")
+            publish()
+            second = remote("rev-parse", "benchmarks")
+            self.assertEqual(remote("rev-parse", "benchmarks^"), first)
+            self.assertEqual(remote("show", f"benchmarks:{report.name}"), "second")
+            git("commit", "-m", "newer main")
+            git("push", "origin", "HEAD:main")
+            git("switch", "--detach", env["GITHUB_SHA"])
+            report.write_text("late")
+            publish()
+            self.assertEqual(remote("rev-parse", "benchmarks"), second)
+            report.unlink()
+            with self.assertRaises(subprocess.CalledProcessError):
+                publish()
+            self.assertEqual(remote("rev-parse", "benchmarks"), second)
+
     def test_complete_run(self):
         report = fixture()
         validate(report, "linux-x86_64", "b" * 40)
