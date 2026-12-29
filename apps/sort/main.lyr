@@ -143,7 +143,8 @@ let collect :
     let stop := end_line data[i..slice.len data] i;
     let key  := match mode with
       | 0 -> 1
-      | _ -> number_key data i;
+      | _ -> match number_key data (blank_end data i) with
+        | (k, _, _) -> k;
     match vec.push (row (start := i, stop := stop, key := key)) rows with
       | err _ -> fail (oom ())
       | ok _  -> collect data mode (stop + 1) rows
@@ -160,20 +161,14 @@ let frequencies :
   bytes -> u32 -> u32 -> u32 -> u32 -> mut (vec row) ->
     (u32, u32) / fail bounds, state, diverge :=
   | data i low high mask bins when i < slice.len data -> (
-    let start := match data[i] with
-      | 45 -> i + 1
-      | _  -> i;
-    let (n, end) := integer data start 0;
+    let (key, start, end) := number_key data i;
     match data[end] with
       | 10
         when start < slice.len data
           ∧ start < end
           ∧ (48 < data[start] ∨ decide_bool (end = i + 1)) -> (
-            // Reuse the sign width to avoid branching on the same byte twice.
-            let sign := 1 - 2 * (start - i);
-            let key  := 2147483648 + n * sign;
-            let lo   := u32.least    low  key;
-            let hi   := u32.greatest high key;
+            let lo := u32.least    low  key;
+            let hi := u32.greatest high key;
             match hi - lo with
               | width when mask < width -> (0, 0)
               | _ -> (
@@ -551,31 +546,36 @@ let blank_end : bytes -> u32 -> u32 / fail bounds, diverge :=
     | 32 -> blank_end data (i + 1)
     | _  -> i
 
-let number_key : bytes -> u32 -> u32 / fail bounds, diverge :=
-  | data start -> (
-    let i := blank_end data start;
-    let (at, sign) := match data[i] with
-      | 45 -> (i + 1, 4294967295)
-      | _  -> (i, 1);
-    let (n, _) := integer data at 0;
-    2147483648 + n * sign
+// The sign width also determines the sign of the integer prefix.
+let number_key : bytes -> u32 -> (u32, u32, u32) / fail bounds, diverge :=
+  | data i -> (
+    let start := match data[i] with
+      | 45 -> i + 1
+      | _  -> i;
+    let (n, end) := integer data start;
+    (2147483648 + n * (1 - 2 * (start - i)), start, end)
   )
 
-// Saturation keeps integer prefixes ordered. Equal keys still require exact comparison.
-let integer : bytes -> u32 -> u32 -> (u32, u32) / fail bounds, diverge :=
-  | data i n when n < 10000000 ∧ i + 1 < slice.len data -> (
-    let a := u32 data[i] - 48;
-    let b := u32 data[i + 1] - 48;
-    match a < 10 with
-      | false -> (n, i)
-      | true  -> match b < 10 with
-        | true  -> integer data (i + 2) (n * 100 + a * 10 + b)
-        | false -> (n * 10 + a, i + 1)
+// Before the first non-digit there can be no borrow or carry between bytes.
+let integer : bytes -> u32 -> (u32, u32) / fail bounds, diverge :=
+  | data i when i + 3 < slice.len data -> (
+    let x := half data[i] data[i + 1] data[i + 2] data[i + 3];
+    let d := x - 0x30303030;
+    match (d | (x + 0x46464646)) & 0x80808080 with
+      | 0 -> (
+        let pairs := (d * 10 + (d >> 8)) & 0x00ff00ff;
+        digit_tail data (i + 4) ((pairs & 255) * 100 + (pairs >> 16))
+      )
+      | _ -> digit_tail data i 0
   )
+  | data i -> digit_tail data i 0
+
+// Saturation keeps integer prefixes ordered. Equal keys still require exact comparison.
+let digit_tail : bytes -> u32 -> u32 -> (u32, u32) / fail bounds, diverge :=
   | data i n -> match data[i] with
     | d when 9 < u32 d - 48 -> (n, i)
     | _ when 99999999 < n   -> (1000000000, i)
-    | d -> integer data (i + 1) (n * 10 + u32 d - 48)
+    | d -> digit_tail data (i + 1) (n * 10 + u32 d - 48)
 
 let decimal := (
   negative : bool,

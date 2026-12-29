@@ -207,6 +207,42 @@ class SortTests(unittest.TestCase):
         ordered = [b"-1"] * 300 + [b"0"] * 300 + [b"2"] * 300 + extra
         self.check_output(lines(prefix + extra[::-1]), lines(ordered), "-n")
 
+    def test_numeric_prefix_stops_at_the_first_non_digit(self):
+        rows = []
+        for width in range(4):
+            prefix = b"123"[:width]
+            for byte in range(256):
+                if byte == 10 or 48 <= byte <= 57:
+                    continue
+                row = prefix + bytes([byte]) + b"x97"
+                rows.append((int(prefix or b"0"), row))
+        rows.extend((n, str(n).encode()) for n in (1, 11, 111, 1111, 1234, 91234))
+        expected = lines(row for _, row in sorted(rows))
+        self.check_output(lines(row for _, row in reversed(rows)), expected, "-n")
+
+    def test_four_digit_prefix_and_saturated_ties(self):
+        values = [
+            0,
+            9,
+            99,
+            999,
+            1000,
+            1001,
+            1234,
+            9999,
+            10000,
+            999999999,
+            10**9,
+            10**18,
+        ]
+        values += [-n for n in values if n]
+        for tail in (b"7", b"-12", b"999", b"-1234", b"10001"):
+            rows = [str(n).encode() for n in values] + [tail]
+            data = b"\n".join(rows)
+            with self.subTest(tail=tail):
+                self.check_output(data, lines(sorted(rows, key=int)), "-n")
+                self.check_output(data, lines(sorted(rows, reverse=True)), "-r")
+
     def test_numeric_partition_ties(self):
         first = [b"-99999999999", b"-.01", b"-0", b"2", b"99999999999"]
         later = [b"-099999999999", b"-0.010", b"none", b"02.0", b"99999999999.0"]

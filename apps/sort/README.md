@@ -45,8 +45,10 @@ Stable insertion sort handles runs of fewer than 24 records. Larger runs
 below the radix threshold or beyond the depth limit use merge sort.
 
 For plain integers with a single spelling per value, lsort can keep a
-count and one input slice per key. The parser reads pairs of digits while
-both fit below the saturation limit. Numeric order follows the table keys.
+count and one input slice per key. The table and the general numeric sort
+share a signed prefix parser. It checks the first four bytes together and
+combines four digits in pairs. Shorter prefixes and the remaining digits
+use the same saturating decimal scan. Numeric order follows the table keys.
 Lexical order visits decimal prefixes before their extensions, first for
 negative magnitudes and then for non-negative values. It skips branches
 that cannot intersect the observed range and repeats each slice as needed.
