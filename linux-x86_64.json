@@ -1,0 +1,3015 @@
+{
+  "format": 1,
+  "created": "2026-12-29T00:11:28+00:00",
+  "revision": "d2025b3fca4c5f782c37a15163a0a28edab200c4",
+  "lyren": "c11f6e1cae1c57f8cb833f89d39d24429750c0d5dc7c5d6bbff53dedf7c0ceaa",
+  "candidate": null,
+  "blood_apps": "3f40e349e167a8a4a0abe419c70c60bb938cefe0",
+  "blood_compiler": "0.0.26",
+  "blood_build": [
+    "build",
+    "--release"
+  ],
+  "lyren_build": [
+    "build"
+  ],
+  "clang": "clang version 23.1.7",
+  "host": {
+    "system": "Linux",
+    "machine": "x86_64",
+    "release": "7.0.0-1020-azure",
+    "cpu": "AMD EPYC 9V74 80-Core Processor"
+  },
+  "env": {
+    "LC_ALL": "C",
+    "LANG": "C",
+    "BLOOD_THREADS": "1",
+    "RAYON_NUM_THREADS": "1",
+    "BGREP_NO_CACHE": "1"
+  },
+  "runs": 6,
+  "warmups": 1,
+  "corpus": {
+    "version": "cli-suite-corpus-v3",
+    "artifacts": [
+      {
+        "id": "log50m",
+        "path": "log50m.txt",
+        "bytes": 50347177,
+        "sha256": "5cd8bb327d8124c941add4ff761722957628528ea7ac02b142b62b2ff62663a4"
+      },
+      {
+        "id": "ndjson100k",
+        "path": "events.ndjson",
+        "bytes": 15098057,
+        "sha256": "ca25d73500cfdbb3433aba9c949a497a42019a85e24788ba2d73484ad4b5a446"
+      },
+      {
+        "id": "json15m",
+        "path": "array15m.json",
+        "bytes": 15098059,
+        "sha256": "5953804a64bacc258fb5e09f4c6d46663cb25acbdb90eca970b05aaf0f0a4edc"
+      },
+      {
+        "id": "tsv500k",
+        "path": "rows500k.tsv",
+        "bytes": 14955868,
+        "sha256": "104747f84fcbf0f2d9f101d50854434ea1bf41c8648735b8bb92fba322ac0a65"
+      },
+      {
+        "id": "csv500k",
+        "path": "rows500k.csv",
+        "bytes": 14955894,
+        "sha256": "d0565c2f1b9249744de82701b86a6b3f8fc1de308350d3186e437b1590da1588"
+      },
+      {
+        "id": "diff_old50k",
+        "path": "old50k.txt",
+        "bytes": 1344500,
+        "sha256": "20d1d9b37b16be28f2b487c50b959d98f56b60969bf33f1271d82dc19834556a"
+      },
+      {
+        "id": "diff_new50k",
+        "path": "new50k.txt",
+        "bytes": 1349400,
+        "sha256": "d92e4b2191c2abbd91c736d9dbee3b2e60cc6cd08ccdea8c6618e4c05cedecb1"
+      },
+      {
+        "id": "nums500k",
+        "path": "nums500k.txt",
+        "bytes": 3140848,
+        "sha256": "1b0aad54b5f8df18a98a37d111240d62f9b836d48d5cc57d6374edc963ec0522"
+      },
+      {
+        "id": "tree10k",
+        "path": "tree",
+        "files": 10000,
+        "names_sha256": "5457079e17fd4337223bab4da202b6309663d9680e91a705afcc7aac8115fbe3",
+        "content_sha256": "94ae02084385039b521ccc6730831878c3e42fc71782366762b5c0047c16e2cd"
+      }
+    ]
+  },
+  "executables": {
+    "lyren/lawk": {
+      "sha256": "c7ae2cd4db12066343d3caa4a9c44c7fa7637ce99f86409bd6b1b1a293b318a3",
+      "bytes": 50459
+    },
+    "blood/bawk2": {
+      "sha256": "5dfd623aa8ab17ebfe1e31204a8ee66d3465bd3484b4392a20614d10bf920860",
+      "bytes": 2801352
+    },
+    "rival/gawk": {
+      "sha256": "aa3dc5ef5f3790f4dfaa17412de0c56b44378b3507d4d2184afc6094dac0898e",
+      "bytes": 1340760,
+      "version": "GNU Awk 5.4.2, API 4.1, PMA Avon 8-g1"
+    },
+    "lyren/ldiff": {
+      "sha256": "8b3c375713da87559a63c39372db3ca2bc18ec9b106f89f1c075cac12f8f40e0",
+      "bytes": 67892
+    },
+    "blood/bdiff": {
+      "sha256": "ab55f528aa32479c5be1b3c975ccda18b53c4632d514cef847a29cb226dc0855",
+      "bytes": 1282184
+    },
+    "rival/diff": {
+      "sha256": "f231285a575325a9b3b6b97abdec6f8604cb0d2f52caef08698a5e452efd07d1",
+      "bytes": 175480,
+      "version": "diff (GNU diffutils) 3.12"
+    },
+    "lyren/ldu": {
+      "sha256": "b1bd33fc37760f000b216ffd082113cfd2dd26a88cbfc3272f8ad6cdcd696b75",
+      "bytes": 59462
+    },
+    "blood/bdu": {
+      "sha256": "2e5ddc7c63e7f96c05d678e8950875a8f74ef58454809d8c94898d568e610e12",
+      "bytes": 2240232
+    },
+    "rival/du": {
+      "sha256": "28a29cfbe6e94b75655465fcaccd44e497421920c30f092d3f5b507fa2353c69",
+      "bytes": 1712784,
+      "version": "du (GNU coreutils) 9.12"
+    },
+    "lyren/lfd": {
+      "sha256": "aeca40ad81c7b13ce721384a27ce81d1eb9e519dacfabb041913044be73fbf37",
+      "bytes": 128458
+    },
+    "blood/bfd": {
+      "sha256": "a410af95e2150c2d979ba355dba3acef0730b7fcf696873cb324f637638ab9f7",
+      "bytes": 2449768
+    },
+    "rival/fd": {
+      "sha256": "3dbb3c9e3a6dd9bc633792ab22b895fe69a6a021b073c2d85ce5a4160d79c0ed",
+      "bytes": 4224680,
+      "version": "fd 10.5.2"
+    },
+    "lyren/lgrep": {
+      "sha256": "1ab0e9b953d7fb6a2035e6b649b8ae5842b2d97415c9b4d35d75dc45b03ea222",
+      "bytes": 121827
+    },
+    "blood/bgrep": {
+      "sha256": "f5cf07f0691dd06caecc9d1b50e371e1041869d277fae03319a5cd82e99049c8",
+      "bytes": 3900920
+    },
+    "rival/rg": {
+      "sha256": "45eb2e8fb5c545394909f9323033ba8a91ab0ca714ac027065a81a8b6b858213",
+      "bytes": 6914552,
+      "version": "ripgrep 16.0.0"
+    },
+    "lyren/lhash": {
+      "sha256": "623191904acef442f2019ba76e98393396aed3746ab7dc0dc03aaa51bd75cb55",
+      "bytes": 52782
+    },
+    "blood/bhash": {
+      "sha256": "f15982ec3a19ef2bbdb0a69532584f0c091f016e0eee1c71203b6e524ace143b",
+      "bytes": 1101864
+    },
+    "rival/sha256sum": {
+      "sha256": "28a29cfbe6e94b75655465fcaccd44e497421920c30f092d3f5b507fa2353c69",
+      "bytes": 1712784,
+      "version": "sha256sum (GNU coreutils) 9.12"
+    },
+    "rival/b3sum": {
+      "sha256": "03923bb08c109977a6d6cbd709c49032c8b6390afb7277d7697646d4e4fb9625",
+      "bytes": 1539552,
+      "version": "b3sum 1.8.7"
+    },
+    "lyren/ljq": {
+      "sha256": "616c918020dda7066e6e1b4822f646fb8fd497b249b15d072fb64eda4490714e",
+      "bytes": 106522
+    },
+    "blood/bjq": {
+      "sha256": "32bf988524bdef915777295a322932eb40436bea34626289503b8f35aa01eb32",
+      "bytes": 3870736
+    },
+    "rival/jq": {
+      "sha256": "016bbcf1f20af0590757db30658d2fb7cae6ee7e0595621d205eac527997bb8e",
+      "bytes": 35200,
+      "version": "jq-1.8.2"
+    },
+    "lyren/lsed": {
+      "sha256": "ee43d98cb23ad60d07d05dc90de3364766db789181737da5f9ac64c4c9e24849",
+      "bytes": 54788
+    },
+    "blood/bsed": {
+      "sha256": "31b9620f36203ba719b85ad929e64defc52b47adadc416bc001d5a3d7982069b",
+      "bytes": 1417264
+    },
+    "rival/sed": {
+      "sha256": "9c0314ac11dfad54a4a55e583bcc15d975c41ecc1e824df9a87a5269d8a7b872",
+      "bytes": 143224,
+      "version": "/nix/store/k2nwhbv6ay80vadp4xkq3y9yxsh6hv8v-gnused-4.10/bin/sed (GNU sed) 4.10"
+    },
+    "lyren/lsort": {
+      "sha256": "601bf3a0530bf8e4b494bb476a47af9f354762d4b5372b89ef063561b985ad48",
+      "bytes": 49477
+    },
+    "blood/bsort": {
+      "sha256": "d7566971b69f1b1b91804c7702c506672a2fec7d58ac2e74db4eb3197c32c051",
+      "bytes": 945400
+    },
+    "rival/sort": {
+      "sha256": "28a29cfbe6e94b75655465fcaccd44e497421920c30f092d3f5b507fa2353c69",
+      "bytes": 1712784,
+      "version": "sort (GNU coreutils) 9.12"
+    },
+    "lyren/lwc": {
+      "sha256": "6215a005b796fae1caef9425914d78bf3bb91691281c7f29c68681bc786cb6f4",
+      "bytes": 49111
+    },
+    "blood/bwc": {
+      "sha256": "38797edf49cb0cfce5e32b476f9981c9e5ef47097fa4fe9e14ac0143a3f7a2a7",
+      "bytes": 1014752
+    },
+    "rival/wc": {
+      "sha256": "28a29cfbe6e94b75655465fcaccd44e497421920c30f092d3f5b507fa2353c69",
+      "bytes": 1712784,
+      "version": "wc (GNU coreutils) 9.12"
+    }
+  },
+  "cases": [
+    {
+      "tool": "awk",
+      "name": "tsv_sum",
+      "rival": "gawk",
+      "status": 0,
+      "order": "exact",
+      "commands": {
+        "lyren": [
+          "lawk",
+          "-F",
+          "\\t",
+          "{s+=$3} END{printf \"%.0f\\n\", s}",
+          "rows500k.tsv"
+        ],
+        "blood": [
+          "bawk2",
+          "-F",
+          "\\t",
+          "{s+=$3} END{printf \"%.0f\\n\", s}",
+          "rows500k.tsv"
+        ],
+        "rival": [
+          "gawk",
+          "-F",
+          "\\t",
+          "{s+=$3} END{printf \"%.0f\\n\", s}",
+          "rows500k.tsv"
+        ]
+      },
+      "output": {
+        "bytes": 12,
+        "sha256": "cac631019951062158021d18d23f8a8b3fe930e41a1ae128b9cebf259872a821"
+      },
+      "rounds": [
+        [
+          "lyren",
+          "blood",
+          "rival"
+        ],
+        [
+          "rival",
+          "blood",
+          "lyren"
+        ],
+        [
+          "blood",
+          "rival",
+          "lyren"
+        ],
+        [
+          "lyren",
+          "rival",
+          "blood"
+        ],
+        [
+          "rival",
+          "lyren",
+          "blood"
+        ],
+        [
+          "blood",
+          "lyren",
+          "rival"
+        ]
+      ],
+      "timings": {
+        "lyren": {
+          "samples_ns": [
+            34865502,
+            36531003,
+            35068010,
+            34825133,
+            35166836,
+            34935065
+          ],
+          "median_ns": 35001537.5,
+          "mad_ns": 150667.0
+        },
+        "blood": {
+          "samples_ns": [
+            6938471,
+            6945863,
+            6877822,
+            7066590,
+            6924791,
+            6813057
+          ],
+          "median_ns": 6931631.0,
+          "mad_ns": 34020.5
+        },
+        "rival": {
+          "samples_ns": [
+            83975930,
+            84771210,
+            84789708,
+            85573391,
+            84345404,
+            84395346
+          ],
+          "median_ns": 84583278.0,
+          "mad_ns": 222152.0
+        }
+      }
+    },
+    {
+      "tool": "awk",
+      "name": "csv_errors",
+      "rival": "gawk",
+      "status": 0,
+      "order": "exact",
+      "commands": {
+        "lyren": [
+          "lawk",
+          "-F,",
+          "NR>1 && $5==500 {n++} END{print n}",
+          "rows500k.csv"
+        ],
+        "blood": [
+          "bawk2",
+          "-F,",
+          "NR>1 && $5==500 {n++} END{print n}",
+          "rows500k.csv"
+        ],
+        "rival": [
+          "gawk",
+          "-F,",
+          "NR>1 && $5==500 {n++} END{print n}",
+          "rows500k.csv"
+        ]
+      },
+      "output": {
+        "bytes": 6,
+        "sha256": "ee5599f4fdd3be2392639dec8d70d6b7daa88025f4c3770c7ebe6c874b715e33"
+      },
+      "rounds": [
+        [
+          "lyren",
+          "blood",
+          "rival"
+        ],
+        [
+          "rival",
+          "blood",
+          "lyren"
+        ],
+        [
+          "blood",
+          "rival",
+          "lyren"
+        ],
+        [
+          "lyren",
+          "rival",
+          "blood"
+        ],
+        [
+          "rival",
+          "lyren",
+          "blood"
+        ],
+        [
+          "blood",
+          "lyren",
+          "rival"
+        ]
+      ],
+      "timings": {
+        "lyren": {
+          "samples_ns": [
+            43772502,
+            43941159,
+            43935982,
+            43738021,
+            43557405,
+            43860570
+          ],
+          "median_ns": 43816536.0,
+          "mad_ns": 98980.5
+        },
+        "blood": {
+          "samples_ns": [
+            36475222,
+            36182921,
+            36373843,
+            36092979,
+            36368174,
+            36428402
+          ],
+          "median_ns": 36371008.5,
+          "mad_ns": 80803.5
+        },
+        "rival": {
+          "samples_ns": [
+            108075348,
+            109605580,
+            106164225,
+            109089861,
+            106788343,
+            108342271
+          ],
+          "median_ns": 108208809.5,
+          "mad_ns": 1138911.0
+        }
+      }
+    },
+    {
+      "tool": "diff",
+      "name": "unified50k",
+      "rival": "diff",
+      "status": 1,
+      "order": "exact",
+      "commands": {
+        "lyren": [
+          "ldiff",
+          "-u",
+          "--label",
+          "old",
+          "--label",
+          "new",
+          "old50k.txt",
+          "new50k.txt"
+        ],
+        "blood": [
+          "bdiff",
+          "-u",
+          "--label",
+          "old",
+          "--label",
+          "new",
+          "old50k.txt",
+          "new50k.txt"
+        ],
+        "rival": [
+          "diff",
+          "-u",
+          "--label",
+          "old",
+          "--label",
+          "new",
+          "old50k.txt",
+          "new50k.txt"
+        ]
+      },
+      "output": {
+        "bytes": 142549,
+        "sha256": "dab4e1f4d2db7c3b7704295794fc59a18b81a7addb4a1dd6fddf3ef69e603e55"
+      },
+      "rounds": [
+        [
+          "lyren",
+          "blood",
+          "rival"
+        ],
+        [
+          "rival",
+          "blood",
+          "lyren"
+        ],
+        [
+          "blood",
+          "rival",
+          "lyren"
+        ],
+        [
+          "lyren",
+          "rival",
+          "blood"
+        ],
+        [
+          "rival",
+          "lyren",
+          "blood"
+        ],
+        [
+          "blood",
+          "lyren",
+          "rival"
+        ]
+      ],
+      "timings": {
+        "lyren": {
+          "samples_ns": [
+            26399573,
+            26348267,
+            26525639,
+            26498078,
+            26403599,
+            26323090
+          ],
+          "median_ns": 26401586.0,
+          "mad_ns": 65907.5
+        },
+        "blood": {
+          "samples_ns": [
+            3048947,
+            3142044,
+            3054545,
+            2956872,
+            3097478,
+            2701045
+          ],
+          "median_ns": 3051746.0,
+          "mad_ns": 68015.0
+        },
+        "rival": {
+          "samples_ns": [
+            8617573,
+            8507621,
+            8499559,
+            8849734,
+            8328607,
+            8825058
+          ],
+          "median_ns": 8562597.0,
+          "mad_ns": 148514.0
+        }
+      }
+    },
+    {
+      "tool": "du",
+      "name": "tree_sb_1t",
+      "rival": "du",
+      "status": 0,
+      "order": "exact",
+      "commands": {
+        "lyren": [
+          "ldu",
+          "-j",
+          "1",
+          "-sb",
+          "tree"
+        ],
+        "blood": [
+          "bdu",
+          "-j",
+          "1",
+          "-sb",
+          "tree"
+        ],
+        "rival": [
+          "du",
+          "-sb",
+          "tree"
+        ]
+      },
+      "output": {
+        "bytes": 12,
+        "sha256": "08931fa64ebe3f1d6600090522e5bb87feb80abea876677bbd1b3f98d7712d0f"
+      },
+      "rounds": [
+        [
+          "lyren",
+          "blood",
+          "rival"
+        ],
+        [
+          "rival",
+          "blood",
+          "lyren"
+        ],
+        [
+          "blood",
+          "rival",
+          "lyren"
+        ],
+        [
+          "lyren",
+          "rival",
+          "blood"
+        ],
+        [
+          "rival",
+          "lyren",
+          "blood"
+        ],
+        [
+          "blood",
+          "lyren",
+          "rival"
+        ]
+      ],
+      "timings": {
+        "lyren": {
+          "samples_ns": [
+            20707886,
+            20892908,
+            20819370,
+            20664212,
+            20808354,
+            20663451
+          ],
+          "median_ns": 20758120.0,
+          "mad_ns": 77579.0
+        },
+        "blood": {
+          "samples_ns": [
+            19172567,
+            19311681,
+            19145117,
+            19164505,
+            19231484,
+            19094471
+          ],
+          "median_ns": 19168536.0,
+          "mad_ns": 43183.5
+        },
+        "rival": {
+          "samples_ns": [
+            21292277,
+            21218117,
+            21123538,
+            21034357,
+            21216835,
+            21254901
+          ],
+          "median_ns": 21217476.0,
+          "mad_ns": 56113.0
+        }
+      }
+    },
+    {
+      "tool": "du",
+      "name": "tree_b_1t",
+      "rival": "du",
+      "status": 0,
+      "order": "sorted",
+      "commands": {
+        "lyren": [
+          "ldu",
+          "-j",
+          "1",
+          "-b",
+          "tree"
+        ],
+        "blood": [
+          "bdu",
+          "-j",
+          "1",
+          "-b",
+          "tree"
+        ],
+        "rival": [
+          "du",
+          "-b",
+          "tree"
+        ]
+      },
+      "output": {
+        "bytes": 1412,
+        "sha256": "b1355bf0d71feca2a269a8461efb38cfeb0c6444d121a8098c523dde79eaca7a"
+      },
+      "rounds": [
+        [
+          "lyren",
+          "blood",
+          "rival"
+        ],
+        [
+          "rival",
+          "blood",
+          "lyren"
+        ],
+        [
+          "blood",
+          "rival",
+          "lyren"
+        ],
+        [
+          "lyren",
+          "rival",
+          "blood"
+        ],
+        [
+          "rival",
+          "lyren",
+          "blood"
+        ],
+        [
+          "blood",
+          "lyren",
+          "rival"
+        ]
+      ],
+      "timings": {
+        "lyren": {
+          "samples_ns": [
+            21048768,
+            20943773,
+            21189806,
+            20908081,
+            20797308,
+            20699093
+          ],
+          "median_ns": 20925927.0,
+          "mad_ns": 125730.0
+        },
+        "blood": {
+          "samples_ns": [
+            19540047,
+            19509964,
+            19386621,
+            19239135,
+            19287256,
+            19373542
+          ],
+          "median_ns": 19380081.5,
+          "mad_ns": 111354.0
+        },
+        "rival": {
+          "samples_ns": [
+            21579059,
+            21411943,
+            21282142,
+            21301670,
+            21237085,
+            21196796
+          ],
+          "median_ns": 21291906.0,
+          "mad_ns": 74965.5
+        }
+      }
+    },
+    {
+      "tool": "fd",
+      "name": "tree_ext",
+      "rival": "fd",
+      "status": 0,
+      "order": "sorted",
+      "commands": {
+        "lyren": [
+          "lfd",
+          "-t",
+          "f",
+          "-e",
+          "log",
+          ".",
+          "tree"
+        ],
+        "blood": [
+          "bfd",
+          "-j",
+          "1",
+          "-t",
+          "f",
+          "-e",
+          "log",
+          ".",
+          "tree"
+        ],
+        "rival": [
+          "fd",
+          "-j",
+          "1",
+          "-t",
+          "f",
+          "-e",
+          "log",
+          ".",
+          "tree"
+        ]
+      },
+      "output": {
+        "bytes": 88000,
+        "sha256": "d5fb4eabb093843d94814e0e05eb4edfe7c5ed1305bf3fd5a46bb938e1d5ad42"
+      },
+      "rounds": [
+        [
+          "lyren",
+          "blood",
+          "rival"
+        ],
+        [
+          "rival",
+          "blood",
+          "lyren"
+        ],
+        [
+          "blood",
+          "rival",
+          "lyren"
+        ],
+        [
+          "lyren",
+          "rival",
+          "blood"
+        ],
+        [
+          "rival",
+          "lyren",
+          "blood"
+        ],
+        [
+          "blood",
+          "lyren",
+          "rival"
+        ]
+      ],
+      "timings": {
+        "lyren": {
+          "samples_ns": [
+            8888301,
+            8961469,
+            8804308,
+            8797418,
+            8931185,
+            8773903
+          ],
+          "median_ns": 8846304.5,
+          "mad_ns": 60644.0
+        },
+        "blood": {
+          "samples_ns": [
+            4428468,
+            4368780,
+            4798592,
+            4399765,
+            4339726,
+            4142857
+          ],
+          "median_ns": 4384272.5,
+          "mad_ns": 44371.0
+        },
+        "rival": {
+          "samples_ns": [
+            11431384,
+            11411365,
+            11409332,
+            11473836,
+            11484011,
+            11555646
+          ],
+          "median_ns": 11452610.0,
+          "mad_ns": 36323.0
+        }
+      }
+    },
+    {
+      "tool": "fd",
+      "name": "tree_match",
+      "rival": "fd",
+      "status": 0,
+      "order": "sorted",
+      "commands": {
+        "lyren": [
+          "lfd",
+          "-t",
+          "f",
+          "file_07",
+          "tree"
+        ],
+        "blood": [
+          "bfd",
+          "-j",
+          "1",
+          "-t",
+          "f",
+          "file_07",
+          "tree"
+        ],
+        "rival": [
+          "fd",
+          "-j",
+          "1",
+          "-t",
+          "f",
+          "file_07",
+          "tree"
+        ]
+      },
+      "output": {
+        "bytes": 22500,
+        "sha256": "5dfa359ccc065d8c1a3fee95d6f1946d8ef97099c2df45626cf66c3392251ac5"
+      },
+      "rounds": [
+        [
+          "lyren",
+          "blood",
+          "rival"
+        ],
+        [
+          "rival",
+          "blood",
+          "lyren"
+        ],
+        [
+          "blood",
+          "rival",
+          "lyren"
+        ],
+        [
+          "lyren",
+          "rival",
+          "blood"
+        ],
+        [
+          "rival",
+          "lyren",
+          "blood"
+        ],
+        [
+          "blood",
+          "lyren",
+          "rival"
+        ]
+      ],
+      "timings": {
+        "lyren": {
+          "samples_ns": [
+            5950628,
+            5664707,
+            5692047,
+            5612020,
+            5671998,
+            5628914
+          ],
+          "median_ns": 5668352.5,
+          "mad_ns": 31566.5
+        },
+        "blood": {
+          "samples_ns": [
+            4295191,
+            4153162,
+            4056360,
+            4073344,
+            4053706,
+            4087796
+          ],
+          "median_ns": 4080570.0,
+          "mad_ns": 25537.0
+        },
+        "rival": {
+          "samples_ns": [
+            11069331,
+            10853924,
+            11470862,
+            10825302,
+            10704083,
+            11115439
+          ],
+          "median_ns": 10961627.5,
+          "mad_ns": 145068.5
+        }
+      }
+    },
+    {
+      "tool": "grep",
+      "name": "log_count_1t",
+      "rival": "rg",
+      "status": 0,
+      "order": "exact",
+      "commands": {
+        "lyren": [
+          "lgrep",
+          "--no-config",
+          "-j1",
+          "-c",
+          "ERROR",
+          "log50m.txt"
+        ],
+        "blood": [
+          "bgrep",
+          "--no-config",
+          "-j1",
+          "-c",
+          "ERROR",
+          "log50m.txt"
+        ],
+        "rival": [
+          "rg",
+          "--no-config",
+          "-j1",
+          "-c",
+          "ERROR",
+          "log50m.txt"
+        ]
+      },
+      "output": {
+        "bytes": 6,
+        "sha256": "75e9d29c5f54e490469438751a9abbeb32706f88b77956283e9d4620f6dcbd85"
+      },
+      "rounds": [
+        [
+          "lyren",
+          "blood",
+          "rival"
+        ],
+        [
+          "rival",
+          "blood",
+          "lyren"
+        ],
+        [
+          "blood",
+          "rival",
+          "lyren"
+        ],
+        [
+          "lyren",
+          "rival",
+          "blood"
+        ],
+        [
+          "rival",
+          "lyren",
+          "blood"
+        ],
+        [
+          "blood",
+          "lyren",
+          "rival"
+        ]
+      ],
+      "timings": {
+        "lyren": {
+          "samples_ns": [
+            48030167,
+            40619170,
+            40152103,
+            40214605,
+            40065085,
+            40113276
+          ],
+          "median_ns": 40183354.0,
+          "mad_ns": 94173.5
+        },
+        "blood": {
+          "samples_ns": [
+            6176610,
+            6031066,
+            6413239,
+            6059137,
+            6419909,
+            5981353
+          ],
+          "median_ns": 6117873.5,
+          "mad_ns": 111664.0
+        },
+        "rival": {
+          "samples_ns": [
+            18749975,
+            14959126,
+            8358822,
+            8711160,
+            8186819,
+            8669839
+          ],
+          "median_ns": 8690499.5,
+          "mad_ns": 417679.0
+        }
+      }
+    },
+    {
+      "tool": "grep",
+      "name": "log_regex_1t",
+      "rival": "rg",
+      "status": 0,
+      "order": "exact",
+      "commands": {
+        "lyren": [
+          "lgrep",
+          "--no-config",
+          "-j1",
+          "svc-(0[0-9]|1[0-5]).*ms=[89][0-9]{2}",
+          "log50m.txt"
+        ],
+        "blood": [
+          "bgrep",
+          "--no-config",
+          "-j1",
+          "svc-(0[0-9]|1[0-5]).*ms=[89][0-9]{2}",
+          "log50m.txt"
+        ],
+        "rival": [
+          "rg",
+          "--no-config",
+          "-j1",
+          "svc-(0[0-9]|1[0-5]).*ms=[89][0-9]{2}",
+          "log50m.txt"
+        ]
+      },
+      "output": {
+        "bytes": 2835982,
+        "sha256": "ddf22ccd0ed11ebbf06c36470c816a7ebd2d9a10dd953b90d7ec583e90e2e0d5"
+      },
+      "rounds": [
+        [
+          "lyren",
+          "blood",
+          "rival"
+        ],
+        [
+          "rival",
+          "blood",
+          "lyren"
+        ],
+        [
+          "blood",
+          "rival",
+          "lyren"
+        ],
+        [
+          "lyren",
+          "rival",
+          "blood"
+        ],
+        [
+          "rival",
+          "lyren",
+          "blood"
+        ],
+        [
+          "blood",
+          "lyren",
+          "rival"
+        ]
+      ],
+      "timings": {
+        "lyren": {
+          "samples_ns": [
+            146184934,
+            146357999,
+            145876491,
+            145834939,
+            145683044,
+            145884370
+          ],
+          "median_ns": 145880430.5,
+          "mad_ns": 121439.0
+        },
+        "blood": {
+          "samples_ns": [
+            16997987,
+            16802719,
+            16974642,
+            16916947,
+            17043794,
+            16859292
+          ],
+          "median_ns": 16945794.5,
+          "mad_ns": 69347.5
+        },
+        "rival": {
+          "samples_ns": [
+            50124209,
+            50089979,
+            49786442,
+            50308310,
+            50078672,
+            49956451
+          ],
+          "median_ns": 50084325.5,
+          "mad_ns": 83879.0
+        }
+      }
+    },
+    {
+      "tool": "grep",
+      "name": "tree_count_1t",
+      "rival": "rg",
+      "status": 0,
+      "order": "sorted",
+      "commands": {
+        "lyren": [
+          "lgrep",
+          "--no-config",
+          "-j1",
+          "-c",
+          "NEEDLE_A",
+          "tree"
+        ],
+        "blood": [
+          "bgrep",
+          "--no-config",
+          "-j1",
+          "-c",
+          "NEEDLE_A",
+          "tree"
+        ],
+        "rival": [
+          "rg",
+          "--no-config",
+          "-j1",
+          "-c",
+          "NEEDLE_A",
+          "tree"
+        ]
+      },
+      "output": {
+        "bytes": 6639,
+        "sha256": "b4c7edc8d80703f342bd10420f36254fff6e0ae99f31885447750bad0a17666e"
+      },
+      "rounds": [
+        [
+          "lyren",
+          "blood",
+          "rival"
+        ],
+        [
+          "rival",
+          "blood",
+          "lyren"
+        ],
+        [
+          "blood",
+          "rival",
+          "lyren"
+        ],
+        [
+          "lyren",
+          "rival",
+          "blood"
+        ],
+        [
+          "rival",
+          "lyren",
+          "blood"
+        ],
+        [
+          "blood",
+          "lyren",
+          "rival"
+        ]
+      ],
+      "timings": {
+        "lyren": {
+          "samples_ns": [
+            48840179,
+            48818797,
+            48890022,
+            48890182,
+            49667907,
+            48651831
+          ],
+          "median_ns": 48865100.5,
+          "mad_ns": 35692.5
+        },
+        "blood": {
+          "samples_ns": [
+            43453181,
+            43444178,
+            43645274,
+            44081886,
+            43656560,
+            43733564
+          ],
+          "median_ns": 43650917.0,
+          "mad_ns": 140191.5
+        },
+        "rival": {
+          "samples_ns": [
+            62866852,
+            63018635,
+            62907912,
+            67733074,
+            62895654,
+            62728738
+          ],
+          "median_ns": 62901783.0,
+          "mad_ns": 75891.5
+        }
+      }
+    },
+    {
+      "tool": "hash",
+      "name": "sha256_log50m",
+      "rival": "sha256sum",
+      "status": 0,
+      "order": "exact",
+      "commands": {
+        "lyren": [
+          "lhash",
+          "--sha256",
+          "log50m.txt"
+        ],
+        "blood": [
+          "bhash",
+          "--sha256",
+          "log50m.txt"
+        ],
+        "rival": [
+          "sha256sum",
+          "log50m.txt"
+        ]
+      },
+      "output": {
+        "bytes": 77,
+        "sha256": "b8901744a81a5e9f2f41542b67b7f688344c012152d916ad6a78bec04069a083"
+      },
+      "rounds": [
+        [
+          "lyren",
+          "blood",
+          "rival"
+        ],
+        [
+          "rival",
+          "blood",
+          "lyren"
+        ],
+        [
+          "blood",
+          "rival",
+          "lyren"
+        ],
+        [
+          "lyren",
+          "rival",
+          "blood"
+        ],
+        [
+          "rival",
+          "lyren",
+          "blood"
+        ],
+        [
+          "blood",
+          "lyren",
+          "rival"
+        ]
+      ],
+      "timings": {
+        "lyren": {
+          "samples_ns": [
+            303417614,
+            304357828,
+            303345228,
+            304018549,
+            303389013,
+            303494798
+          ],
+          "median_ns": 303456206.0,
+          "mad_ns": 89085.5
+        },
+        "blood": {
+          "samples_ns": [
+            32499190,
+            32379884,
+            32380575,
+            32397339,
+            32381196,
+            32322830
+          ],
+          "median_ns": 32380885.5,
+          "mad_ns": 8727.5
+        },
+        "rival": {
+          "samples_ns": [
+            139385836,
+            139647752,
+            139244127,
+            139868566,
+            139361631,
+            139624808
+          ],
+          "median_ns": 139505322.0,
+          "mad_ns": 143060.5
+        }
+      }
+    },
+    {
+      "tool": "hash",
+      "name": "sha256_batch",
+      "rival": "sha256sum",
+      "status": 0,
+      "order": "exact",
+      "commands": {
+        "lyren": [
+          "lhash",
+          "--sha256",
+          "log50m.txt",
+          "events.ndjson",
+          "array15m.json",
+          "rows500k.tsv",
+          "rows500k.csv",
+          "old50k.txt",
+          "new50k.txt"
+        ],
+        "blood": [
+          "bhash",
+          "--sha256",
+          "log50m.txt",
+          "events.ndjson",
+          "array15m.json",
+          "rows500k.tsv",
+          "rows500k.csv",
+          "old50k.txt",
+          "new50k.txt"
+        ],
+        "rival": [
+          "sha256sum",
+          "log50m.txt",
+          "events.ndjson",
+          "array15m.json",
+          "rows500k.tsv",
+          "rows500k.csv",
+          "old50k.txt",
+          "new50k.txt"
+        ]
+      },
+      "output": {
+        "bytes": 549,
+        "sha256": "08b49067a179dbc03e4a49a9478d3d592d5101a6e6dfc823635c69ae7d5715cb"
+      },
+      "rounds": [
+        [
+          "lyren",
+          "blood",
+          "rival"
+        ],
+        [
+          "rival",
+          "blood",
+          "lyren"
+        ],
+        [
+          "blood",
+          "rival",
+          "lyren"
+        ],
+        [
+          "lyren",
+          "rival",
+          "blood"
+        ],
+        [
+          "rival",
+          "lyren",
+          "blood"
+        ],
+        [
+          "blood",
+          "lyren",
+          "rival"
+        ]
+      ],
+      "timings": {
+        "lyren": {
+          "samples_ns": [
+            681200598,
+            681721856,
+            681608919,
+            682817448,
+            681615599,
+            681885026
+          ],
+          "median_ns": 681668727.5,
+          "mad_ns": 138053.5
+        },
+        "blood": {
+          "samples_ns": [
+            71569690,
+            71822893,
+            71776746,
+            71876131,
+            71698250,
+            71499918
+          ],
+          "median_ns": 71737498.0,
+          "mad_ns": 112014.0
+        },
+        "rival": {
+          "samples_ns": [
+            310409214,
+            310803785,
+            310803505,
+            310569540,
+            310586425,
+            310587798
+          ],
+          "median_ns": 310587111.5,
+          "mad_ns": 97734.5
+        }
+      }
+    },
+    {
+      "tool": "hash",
+      "name": "blake3_log50m",
+      "rival": "b3sum",
+      "status": 0,
+      "order": "exact",
+      "commands": {
+        "lyren": [
+          "lhash",
+          "--blake3",
+          "log50m.txt"
+        ],
+        "blood": [
+          "bhash",
+          "--blake3",
+          "log50m.txt"
+        ],
+        "rival": [
+          "b3sum",
+          "--num-threads",
+          "1",
+          "log50m.txt"
+        ]
+      },
+      "output": {
+        "bytes": 77,
+        "sha256": "12bf25e6553b856c833f3eeb6e9231e73febafa5cd590feab6752c2de8cbf685"
+      },
+      "rounds": [
+        [
+          "lyren",
+          "blood",
+          "rival"
+        ],
+        [
+          "rival",
+          "blood",
+          "lyren"
+        ],
+        [
+          "blood",
+          "rival",
+          "lyren"
+        ],
+        [
+          "lyren",
+          "rival",
+          "blood"
+        ],
+        [
+          "rival",
+          "lyren",
+          "blood"
+        ],
+        [
+          "blood",
+          "lyren",
+          "rival"
+        ]
+      ],
+      "timings": {
+        "lyren": {
+          "samples_ns": [
+            284306960,
+            284562437,
+            284553248,
+            283940003,
+            284929262,
+            284658003
+          ],
+          "median_ns": 284557842.5,
+          "mad_ns": 175521.5
+        },
+        "blood": {
+          "samples_ns": [
+            18045780,
+            17892184,
+            18122233,
+            18011669,
+            17948125,
+            17850841
+          ],
+          "median_ns": 17979897.0,
+          "mad_ns": 76798.0
+        },
+        "rival": {
+          "samples_ns": [
+            16118255,
+            16063584,
+            16146426,
+            16198555,
+            16065304,
+            15986589
+          ],
+          "median_ns": 16091779.5,
+          "mad_ns": 41421.0
+        }
+      }
+    },
+    {
+      "tool": "jq",
+      "name": "ndjson_levels",
+      "rival": "jq",
+      "status": 0,
+      "order": "exact",
+      "commands": {
+        "lyren": [
+          "ljq",
+          "-r",
+          ".level",
+          "events.ndjson"
+        ],
+        "blood": [
+          "bjq",
+          "-r",
+          ".level",
+          "events.ndjson"
+        ],
+        "rival": [
+          "jq",
+          "-r",
+          ".level",
+          "events.ndjson"
+        ]
+      },
+      "output": {
+        "bytes": 549879,
+        "sha256": "ac26a0e072f369fb7d5db587cb3d8f2759e0bc2ffdbf24c713fb878d1dad89d9"
+      },
+      "rounds": [
+        [
+          "lyren",
+          "blood",
+          "rival"
+        ],
+        [
+          "rival",
+          "blood",
+          "lyren"
+        ],
+        [
+          "blood",
+          "rival",
+          "lyren"
+        ],
+        [
+          "lyren",
+          "rival",
+          "blood"
+        ],
+        [
+          "rival",
+          "lyren",
+          "blood"
+        ],
+        [
+          "blood",
+          "lyren",
+          "rival"
+        ]
+      ],
+      "timings": {
+        "lyren": {
+          "samples_ns": [
+            68694852,
+            68480235,
+            69064966,
+            68843751,
+            68290696,
+            68694251
+          ],
+          "median_ns": 68694551.5,
+          "mad_ns": 181758.0
+        },
+        "blood": {
+          "samples_ns": [
+            22546452,
+            22303715,
+            22411143,
+            22111883,
+            22069250,
+            22139794
+          ],
+          "median_ns": 22221754.5,
+          "mad_ns": 131188.0
+        },
+        "rival": {
+          "samples_ns": [
+            231647605,
+            230608846,
+            231254947,
+            233348569,
+            230993502,
+            230494989
+          ],
+          "median_ns": 231124224.5,
+          "mad_ns": 519379.5
+        }
+      }
+    },
+    {
+      "tool": "jq",
+      "name": "ndjson_select",
+      "rival": "jq",
+      "status": 0,
+      "order": "exact",
+      "commands": {
+        "lyren": [
+          "ljq",
+          "-c",
+          "select(.status >= 400) | {id, level, ms}",
+          "events.ndjson"
+        ],
+        "blood": [
+          "bjq",
+          "-c",
+          "select(.status >= 400) | {id, level, ms}",
+          "events.ndjson"
+        ],
+        "rival": [
+          "jq",
+          "-c",
+          "select(.status >= 400) | {id, level, ms}",
+          "events.ndjson"
+        ]
+      },
+      "output": {
+        "bytes": 739635,
+        "sha256": "065c239b693b666f7c34ad35c947889813f28334f881bfcdbb03430428483992"
+      },
+      "rounds": [
+        [
+          "lyren",
+          "blood",
+          "rival"
+        ],
+        [
+          "rival",
+          "blood",
+          "lyren"
+        ],
+        [
+          "blood",
+          "rival",
+          "lyren"
+        ],
+        [
+          "lyren",
+          "rival",
+          "blood"
+        ],
+        [
+          "rival",
+          "lyren",
+          "blood"
+        ],
+        [
+          "blood",
+          "lyren",
+          "rival"
+        ]
+      ],
+      "timings": {
+        "lyren": {
+          "samples_ns": [
+            75146576,
+            75201517,
+            75295576,
+            75977459,
+            75545543,
+            75451144
+          ],
+          "median_ns": 75373360.0,
+          "mad_ns": 172013.0
+        },
+        "blood": {
+          "samples_ns": [
+            24963751,
+            25046101,
+            26408857,
+            25279705,
+            25269600,
+            24949939
+          ],
+          "median_ns": 25157850.5,
+          "mad_ns": 157977.0
+        },
+        "rival": {
+          "samples_ns": [
+            278712793,
+            279050810,
+            284898306,
+            283607757,
+            279909018,
+            277858796
+          ],
+          "median_ns": 279479914.0,
+          "mad_ns": 1194119.5
+        }
+      }
+    },
+    {
+      "tool": "jq",
+      "name": "json_array_select",
+      "rival": "jq",
+      "status": 0,
+      "order": "exact",
+      "commands": {
+        "lyren": [
+          "ljq",
+          "-r",
+          ".[] | select(.status >= 500) | .id",
+          "array15m.json"
+        ],
+        "blood": [
+          "bjq",
+          "-r",
+          ".[] | select(.status >= 500) | .id",
+          "array15m.json"
+        ],
+        "rival": [
+          "jq",
+          "-r",
+          ".[] | select(.status >= 500) | .id",
+          "array15m.json"
+        ]
+      },
+      "output": {
+        "bytes": 58069,
+        "sha256": "745647943717b4cb9ef3e64cd2505667fc128c9a070896a1d51ca63c21d8b625"
+      },
+      "rounds": [
+        [
+          "lyren",
+          "blood",
+          "rival"
+        ],
+        [
+          "rival",
+          "blood",
+          "lyren"
+        ],
+        [
+          "blood",
+          "rival",
+          "lyren"
+        ],
+        [
+          "lyren",
+          "rival",
+          "blood"
+        ],
+        [
+          "rival",
+          "lyren",
+          "blood"
+        ],
+        [
+          "blood",
+          "lyren",
+          "rival"
+        ]
+      ],
+      "timings": {
+        "lyren": {
+          "samples_ns": [
+            106448304,
+            107426747,
+            109372531,
+            115130063,
+            107735442,
+            108025509
+          ],
+          "median_ns": 107880475.5,
+          "mad_ns": 942950.0
+        },
+        "blood": {
+          "samples_ns": [
+            21817390,
+            22016740,
+            21830366,
+            21611273,
+            21763827,
+            21672183
+          ],
+          "median_ns": 21790608.5,
+          "mad_ns": 79091.5
+        },
+        "rival": {
+          "samples_ns": [
+            393090658,
+            399377717,
+            396753977,
+            389305856,
+            387165847,
+            389779383
+          ],
+          "median_ns": 391435020.5,
+          "mad_ns": 3199169.0
+        }
+      }
+    },
+    {
+      "tool": "sed",
+      "name": "log_sub",
+      "rival": "sed",
+      "status": 0,
+      "order": "exact",
+      "commands": {
+        "lyren": [
+          "lsed",
+          "s/ERROR/FATAL/g",
+          "log50m.txt"
+        ],
+        "blood": [
+          "bsed",
+          "s/ERROR/FATAL/g",
+          "log50m.txt"
+        ],
+        "rival": [
+          "sed",
+          "s/ERROR/FATAL/g",
+          "log50m.txt"
+        ]
+      },
+      "output": {
+        "bytes": 50347177,
+        "sha256": "3df6e06645b4f2d735dba14f4f5fdff506dd082c1f9ed3277f0708b355f750f7"
+      },
+      "rounds": [
+        [
+          "lyren",
+          "blood",
+          "rival"
+        ],
+        [
+          "rival",
+          "blood",
+          "lyren"
+        ],
+        [
+          "blood",
+          "rival",
+          "lyren"
+        ],
+        [
+          "lyren",
+          "rival",
+          "blood"
+        ],
+        [
+          "rival",
+          "lyren",
+          "blood"
+        ],
+        [
+          "blood",
+          "lyren",
+          "rival"
+        ]
+      ],
+      "timings": {
+        "lyren": {
+          "samples_ns": [
+            100587352,
+            100318877,
+            100157731,
+            100702201,
+            99871139,
+            100488567
+          ],
+          "median_ns": 100403722.0,
+          "mad_ns": 214810.5
+        },
+        "blood": {
+          "samples_ns": [
+            18035581,
+            17200473,
+            17788767,
+            18633941,
+            17919100,
+            17393046
+          ],
+          "median_ns": 17853933.5,
+          "mad_ns": 321267.5
+        },
+        "rival": {
+          "samples_ns": [
+            106781548,
+            108920476,
+            108292371,
+            113585370,
+            107494918,
+            108332400
+          ],
+          "median_ns": 108312385.5,
+          "mad_ns": 712779.0
+        }
+      }
+    },
+    {
+      "tool": "sed",
+      "name": "log_delete",
+      "rival": "sed",
+      "status": 0,
+      "order": "exact",
+      "commands": {
+        "lyren": [
+          "lsed",
+          "/DEBUG/d",
+          "log50m.txt"
+        ],
+        "blood": [
+          "bsed",
+          "/DEBUG/d",
+          "log50m.txt"
+        ],
+        "rival": [
+          "sed",
+          "/DEBUG/d",
+          "log50m.txt"
+        ]
+      },
+      "output": {
+        "bytes": 47785812,
+        "sha256": "e185d22462c4988443325dff2ecb0aa256b4ff57a450fcac7adc599484c1df00"
+      },
+      "rounds": [
+        [
+          "lyren",
+          "blood",
+          "rival"
+        ],
+        [
+          "rival",
+          "blood",
+          "lyren"
+        ],
+        [
+          "blood",
+          "rival",
+          "lyren"
+        ],
+        [
+          "lyren",
+          "rival",
+          "blood"
+        ],
+        [
+          "rival",
+          "lyren",
+          "blood"
+        ],
+        [
+          "blood",
+          "lyren",
+          "rival"
+        ]
+      ],
+      "timings": {
+        "lyren": {
+          "samples_ns": [
+            99581853,
+            94016043,
+            95457394,
+            93281852,
+            93669042,
+            94863430
+          ],
+          "median_ns": 94439736.5,
+          "mad_ns": 894176.0
+        },
+        "blood": {
+          "samples_ns": [
+            17424692,
+            17252949,
+            17621271,
+            17100965,
+            17429269,
+            17330153
+          ],
+          "median_ns": 17377422.5,
+          "mad_ns": 88160.0
+        },
+        "rival": {
+          "samples_ns": [
+            100807507,
+            100184370,
+            100243167,
+            99540623,
+            101709244,
+            100614243
+          ],
+          "median_ns": 100428705.0,
+          "mad_ns": 311568.5
+        }
+      }
+    },
+    {
+      "tool": "sed",
+      "name": "log_filter",
+      "rival": "sed",
+      "status": 0,
+      "order": "exact",
+      "commands": {
+        "lyren": [
+          "lsed",
+          "-n",
+          "/ERROR/p",
+          "log50m.txt"
+        ],
+        "blood": [
+          "bsed",
+          "-n",
+          "/ERROR/p",
+          "log50m.txt"
+        ],
+        "rival": [
+          "sed",
+          "-n",
+          "/ERROR/p",
+          "log50m.txt"
+        ]
+      },
+      "output": {
+        "bytes": 2550944,
+        "sha256": "fa30dd9f5f9dcff1085a6718c9052a7528c48d438d36ce39ccc7bb4b07ff2c9f"
+      },
+      "rounds": [
+        [
+          "lyren",
+          "blood",
+          "rival"
+        ],
+        [
+          "rival",
+          "blood",
+          "lyren"
+        ],
+        [
+          "blood",
+          "rival",
+          "lyren"
+        ],
+        [
+          "lyren",
+          "rival",
+          "blood"
+        ],
+        [
+          "rival",
+          "lyren",
+          "blood"
+        ],
+        [
+          "blood",
+          "lyren",
+          "rival"
+        ]
+      ],
+      "timings": {
+        "lyren": {
+          "samples_ns": [
+            75995013,
+            75880343,
+            75801448,
+            75973090,
+            76033438,
+            75601673
+          ],
+          "median_ns": 75926716.5,
+          "mad_ns": 87509.0
+        },
+        "blood": {
+          "samples_ns": [
+            8358321,
+            8378961,
+            8291283,
+            8392581,
+            8422626,
+            8279675
+          ],
+          "median_ns": 8368641.0,
+          "mad_ns": 38962.5
+        },
+        "rival": {
+          "samples_ns": [
+            53074430,
+            53538493,
+            52890319,
+            53136822,
+            53005818,
+            53132586
+          ],
+          "median_ns": 53103508.0,
+          "mad_ns": 65502.0
+        }
+      }
+    },
+    {
+      "tool": "sed",
+      "name": "log_ere_multi",
+      "rival": "sed",
+      "status": 0,
+      "order": "exact",
+      "commands": {
+        "lyren": [
+          "lsed",
+          "-E",
+          "-e",
+          "s/svc-([0-9]+)/S\\1/",
+          "-e",
+          "1,250000s/INFO/OK/",
+          "-e",
+          "/DEBUG/d",
+          "log50m.txt"
+        ],
+        "blood": [
+          "bsed",
+          "-E",
+          "-e",
+          "s/svc-([0-9]+)/S\\1/",
+          "-e",
+          "1,250000s/INFO/OK/",
+          "-e",
+          "/DEBUG/d",
+          "log50m.txt"
+        ],
+        "rival": [
+          "sed",
+          "-E",
+          "-e",
+          "s/svc-([0-9]+)/S\\1/",
+          "-e",
+          "1,250000s/INFO/OK/",
+          "-e",
+          "/DEBUG/d",
+          "log50m.txt"
+        ]
+      },
+      "output": {
+        "bytes": 45937105,
+        "sha256": "7fe7506afcccbf7b2ca5e3595b79ddaea2cb1a85df750b601fc7bc601f2b5a28"
+      },
+      "rounds": [
+        [
+          "lyren",
+          "blood",
+          "rival"
+        ],
+        [
+          "rival",
+          "blood",
+          "lyren"
+        ],
+        [
+          "blood",
+          "rival",
+          "lyren"
+        ],
+        [
+          "lyren",
+          "rival",
+          "blood"
+        ],
+        [
+          "rival",
+          "lyren",
+          "blood"
+        ],
+        [
+          "blood",
+          "lyren",
+          "rival"
+        ]
+      ],
+      "timings": {
+        "lyren": {
+          "samples_ns": [
+            143735667,
+            143289981,
+            143554129,
+            143611363,
+            143787503,
+            143249411
+          ],
+          "median_ns": 143582746.0,
+          "mad_ns": 178839.0
+        },
+        "blood": {
+          "samples_ns": [
+            86710202,
+            86417360,
+            86425823,
+            86528104,
+            87979910,
+            88302205
+          ],
+          "median_ns": 86619153.0,
+          "mad_ns": 197561.5
+        },
+        "rival": {
+          "samples_ns": [
+            452109482,
+            457902246,
+            450495366,
+            452900415,
+            450892140,
+            449374527
+          ],
+          "median_ns": 451500811.0,
+          "mad_ns": 1202524.5
+        }
+      }
+    },
+    {
+      "tool": "sort",
+      "name": "lex_1t",
+      "rival": "sort",
+      "status": 0,
+      "order": "exact",
+      "commands": {
+        "lyren": [
+          "lsort",
+          "--parallel=1",
+          "log50m.txt"
+        ],
+        "blood": [
+          "bsort",
+          "--parallel=1",
+          "log50m.txt"
+        ],
+        "rival": [
+          "sort",
+          "--parallel=1",
+          "log50m.txt"
+        ]
+      },
+      "output": {
+        "bytes": 50347177,
+        "sha256": "53ddec829cf69b0bf5cb1cb90c14d0984817a89111e4e93c0100cf71545551d7"
+      },
+      "rounds": [
+        [
+          "lyren",
+          "blood",
+          "rival"
+        ],
+        [
+          "rival",
+          "blood",
+          "lyren"
+        ],
+        [
+          "blood",
+          "rival",
+          "lyren"
+        ],
+        [
+          "lyren",
+          "rival",
+          "blood"
+        ],
+        [
+          "rival",
+          "lyren",
+          "blood"
+        ],
+        [
+          "blood",
+          "lyren",
+          "rival"
+        ]
+      ],
+      "timings": {
+        "lyren": {
+          "samples_ns": [
+            253517245,
+            256530460,
+            255329653,
+            254705544,
+            258893088,
+            254284896
+          ],
+          "median_ns": 255017598.5,
+          "mad_ns": 1116528.0
+        },
+        "blood": {
+          "samples_ns": [
+            70118244,
+            69610678,
+            69146334,
+            70053990,
+            69070462,
+            69155683
+          ],
+          "median_ns": 69383180.5,
+          "mad_ns": 274782.5
+        },
+        "rival": {
+          "samples_ns": [
+            203910919,
+            203696544,
+            204634364,
+            205650690,
+            206289550,
+            205263540
+          ],
+          "median_ns": 204948952.0,
+          "mad_ns": 869885.5
+        }
+      }
+    },
+    {
+      "tool": "sort",
+      "name": "numeric_1t",
+      "rival": "sort",
+      "status": 0,
+      "order": "exact",
+      "commands": {
+        "lyren": [
+          "lsort",
+          "--parallel=1",
+          "-n",
+          "nums500k.txt"
+        ],
+        "blood": [
+          "bsort",
+          "--parallel=1",
+          "-n",
+          "nums500k.txt"
+        ],
+        "rival": [
+          "sort",
+          "--parallel=1",
+          "-n",
+          "nums500k.txt"
+        ]
+      },
+      "output": {
+        "bytes": 3140848,
+        "sha256": "5489263b93941066a73917d8d32754dc3c399c1cbc20ec5d47605de7722026a7"
+      },
+      "rounds": [
+        [
+          "lyren",
+          "blood",
+          "rival"
+        ],
+        [
+          "rival",
+          "blood",
+          "lyren"
+        ],
+        [
+          "blood",
+          "rival",
+          "lyren"
+        ],
+        [
+          "lyren",
+          "rival",
+          "blood"
+        ],
+        [
+          "rival",
+          "lyren",
+          "blood"
+        ],
+        [
+          "blood",
+          "lyren",
+          "rival"
+        ]
+      ],
+      "timings": {
+        "lyren": {
+          "samples_ns": [
+            75861526,
+            74465762,
+            74958758,
+            73206630,
+            74202485,
+            74622073
+          ],
+          "median_ns": 74543917.5,
+          "mad_ns": 378136.5
+        },
+        "blood": {
+          "samples_ns": [
+            21131690,
+            20666896,
+            21073254,
+            21319887,
+            21057621,
+            20373024
+          ],
+          "median_ns": 21065437.5,
+          "mad_ns": 160351.0
+        },
+        "rival": {
+          "samples_ns": [
+            228731027,
+            227663716,
+            228975858,
+            230852830,
+            230922523,
+            231148505
+          ],
+          "median_ns": 229914344.0,
+          "mad_ns": 1095748.0
+        }
+      }
+    },
+    {
+      "tool": "sort",
+      "name": "unique_1t",
+      "rival": "sort",
+      "status": 0,
+      "order": "exact",
+      "commands": {
+        "lyren": [
+          "lsort",
+          "--parallel=1",
+          "-u",
+          "nums500k.txt"
+        ],
+        "blood": [
+          "bsort",
+          "--parallel=1",
+          "-u",
+          "nums500k.txt"
+        ],
+        "rival": [
+          "sort",
+          "--parallel=1",
+          "-u",
+          "nums500k.txt"
+        ]
+      },
+      "output": {
+        "bytes": 623564,
+        "sha256": "c324c23db6402718aafd81de7bf76beb4c0a909cb08dbe27272c48a02fa12c0d"
+      },
+      "rounds": [
+        [
+          "lyren",
+          "blood",
+          "rival"
+        ],
+        [
+          "rival",
+          "blood",
+          "lyren"
+        ],
+        [
+          "blood",
+          "rival",
+          "lyren"
+        ],
+        [
+          "lyren",
+          "rival",
+          "blood"
+        ],
+        [
+          "rival",
+          "lyren",
+          "blood"
+        ],
+        [
+          "blood",
+          "lyren",
+          "rival"
+        ]
+      ],
+      "timings": {
+        "lyren": {
+          "samples_ns": [
+            63011435,
+            61324443,
+            63279650,
+            62320959,
+            61125059,
+            60819049
+          ],
+          "median_ns": 61822701.0,
+          "mad_ns": 850647.0
+        },
+        "blood": {
+          "samples_ns": [
+            18686652,
+            18626232,
+            19075403,
+            18905223,
+            18587095,
+            18486878
+          ],
+          "median_ns": 18656442.0,
+          "mad_ns": 119455.5
+        },
+        "rival": {
+          "samples_ns": [
+            126412483,
+            125767755,
+            141620957,
+            126676011,
+            125820893,
+            124515872
+          ],
+          "median_ns": 126116688.0,
+          "mad_ns": 454128.0
+        }
+      }
+    },
+    {
+      "tool": "sort",
+      "name": "reverse_1t",
+      "rival": "sort",
+      "status": 0,
+      "order": "exact",
+      "commands": {
+        "lyren": [
+          "lsort",
+          "--parallel=1",
+          "-r",
+          "nums500k.txt"
+        ],
+        "blood": [
+          "bsort",
+          "--parallel=1",
+          "-r",
+          "nums500k.txt"
+        ],
+        "rival": [
+          "sort",
+          "--parallel=1",
+          "-r",
+          "nums500k.txt"
+        ]
+      },
+      "output": {
+        "bytes": 3140848,
+        "sha256": "a6b89e9501a31dd7f491d9843337eddb48e08bf6f6c01160119fe9793a8001c3"
+      },
+      "rounds": [
+        [
+          "lyren",
+          "blood",
+          "rival"
+        ],
+        [
+          "rival",
+          "blood",
+          "lyren"
+        ],
+        [
+          "blood",
+          "rival",
+          "lyren"
+        ],
+        [
+          "lyren",
+          "rival",
+          "blood"
+        ],
+        [
+          "rival",
+          "lyren",
+          "blood"
+        ],
+        [
+          "blood",
+          "lyren",
+          "rival"
+        ]
+      ],
+      "timings": {
+        "lyren": {
+          "samples_ns": [
+            58241405,
+            59588247,
+            58163030,
+            60119078,
+            58876330,
+            58191431
+          ],
+          "median_ns": 58558867.5,
+          "mad_ns": 381637.0
+        },
+        "blood": {
+          "samples_ns": [
+            16958648,
+            17288554,
+            17160575,
+            17193194,
+            17260964,
+            17189508
+          ],
+          "median_ns": 17191351.0,
+          "mad_ns": 50194.5
+        },
+        "rival": {
+          "samples_ns": [
+            127112724,
+            127331236,
+            125929393,
+            126812412,
+            127663124,
+            126384382
+          ],
+          "median_ns": 126962568.0,
+          "mad_ns": 473427.0
+        }
+      }
+    },
+    {
+      "tool": "wc",
+      "name": "log_lines",
+      "rival": "wc",
+      "status": 0,
+      "order": "exact",
+      "commands": {
+        "lyren": [
+          "lwc",
+          "-l",
+          "log50m.txt"
+        ],
+        "blood": [
+          "bwc",
+          "-l",
+          "log50m.txt"
+        ],
+        "rival": [
+          "wc",
+          "-l",
+          "log50m.txt"
+        ]
+      },
+      "output": {
+        "bytes": 18,
+        "sha256": "845c2fcfb9186ddf20e9c6fcd132dffc1e82a36f9aedf86ca356ff34c9989ae2"
+      },
+      "rounds": [
+        [
+          "lyren",
+          "blood",
+          "rival"
+        ],
+        [
+          "rival",
+          "blood",
+          "lyren"
+        ],
+        [
+          "blood",
+          "rival",
+          "lyren"
+        ],
+        [
+          "lyren",
+          "rival",
+          "blood"
+        ],
+        [
+          "rival",
+          "lyren",
+          "blood"
+        ],
+        [
+          "blood",
+          "lyren",
+          "rival"
+        ]
+      ],
+      "timings": {
+        "lyren": {
+          "samples_ns": [
+            13144585,
+            13161851,
+            13099188,
+            13330969,
+            13059330,
+            13227377
+          ],
+          "median_ns": 13153218.0,
+          "mad_ns": 64094.5
+        },
+        "blood": {
+          "samples_ns": [
+            6164803,
+            6102341,
+            6331348,
+            6162390,
+            6388502,
+            6259663
+          ],
+          "median_ns": 6212233.0,
+          "mad_ns": 79867.5
+        },
+        "rival": {
+          "samples_ns": [
+            6659210,
+            6609027,
+            6726109,
+            7100280,
+            6515168,
+            6939362
+          ],
+          "median_ns": 6692659.5,
+          "mad_ns": 130562.0
+        }
+      }
+    },
+    {
+      "tool": "wc",
+      "name": "log_chars",
+      "rival": "wc",
+      "status": 0,
+      "order": "exact",
+      "commands": {
+        "lyren": [
+          "lwc",
+          "-m",
+          "log50m.txt"
+        ],
+        "blood": [
+          "bwc",
+          "-m",
+          "log50m.txt"
+        ],
+        "rival": [
+          "wc",
+          "-m",
+          "log50m.txt"
+        ]
+      },
+      "output": {
+        "bytes": 20,
+        "sha256": "228b3a4bb550fb0d7e187d34adcb35ffbd5667ebeb8bbfdfa5e9f4ff7d749210"
+      },
+      "rounds": [
+        [
+          "lyren",
+          "blood",
+          "rival"
+        ],
+        [
+          "rival",
+          "blood",
+          "lyren"
+        ],
+        [
+          "blood",
+          "rival",
+          "lyren"
+        ],
+        [
+          "lyren",
+          "rival",
+          "blood"
+        ],
+        [
+          "rival",
+          "lyren",
+          "blood"
+        ],
+        [
+          "blood",
+          "lyren",
+          "rival"
+        ]
+      ],
+      "timings": {
+        "lyren": {
+          "samples_ns": [
+            289356,
+            279692,
+            277539,
+            262717,
+            305099,
+            283588
+          ],
+          "median_ns": 281640.0,
+          "mad_ns": 5908.5
+        },
+        "blood": {
+          "samples_ns": [
+            650267,
+            711117,
+            635505,
+            681934,
+            626462,
+            616768
+          ],
+          "median_ns": 642886.0,
+          "mad_ns": 21271.0
+        },
+        "rival": {
+          "samples_ns": [
+            2178106,
+            2067042,
+            2011180,
+            1980144,
+            2022356,
+            2027514
+          ],
+          "median_ns": 2024935.0,
+          "mad_ns": 27931.0
+        }
+      }
+    },
+    {
+      "tool": "wc",
+      "name": "tsv_words",
+      "rival": "wc",
+      "status": 0,
+      "order": "exact",
+      "commands": {
+        "lyren": [
+          "lwc",
+          "-w",
+          "rows500k.tsv"
+        ],
+        "blood": [
+          "bwc",
+          "-w",
+          "rows500k.tsv"
+        ],
+        "rival": [
+          "wc",
+          "-w",
+          "rows500k.tsv"
+        ]
+      },
+      "output": {
+        "bytes": 21,
+        "sha256": "95a8150bf48e9ee5b974a4d5478582f6bf86434c2abc789d59826e63080c0758"
+      },
+      "rounds": [
+        [
+          "lyren",
+          "blood",
+          "rival"
+        ],
+        [
+          "rival",
+          "blood",
+          "lyren"
+        ],
+        [
+          "blood",
+          "rival",
+          "lyren"
+        ],
+        [
+          "lyren",
+          "rival",
+          "blood"
+        ],
+        [
+          "rival",
+          "lyren",
+          "blood"
+        ],
+        [
+          "blood",
+          "lyren",
+          "rival"
+        ]
+      ],
+      "timings": {
+        "lyren": {
+          "samples_ns": [
+            7283700,
+            7054963,
+            7202440,
+            7199796,
+            7435362,
+            7226355
+          ],
+          "median_ns": 7214397.5,
+          "mad_ns": 41952.0
+        },
+        "blood": {
+          "samples_ns": [
+            2789195,
+            2904885,
+            2648187,
+            3026294,
+            3062417,
+            2864546
+          ],
+          "median_ns": 2884715.5,
+          "mad_ns": 118549.5
+        },
+        "rival": {
+          "samples_ns": [
+            21634630,
+            21805321,
+            21688048,
+            21940371,
+            21913510,
+            21950435
+          ],
+          "median_ns": 21859415.5,
+          "mad_ns": 85987.5
+        }
+      }
+    }
+  ]
+}
