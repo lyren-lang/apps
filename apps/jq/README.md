@@ -22,7 +22,14 @@ ljq '.groups[0].rows[] | .name' report.json
 - End a pipeline with `{key, other}` to project distinct fields in that order.
 
 This is a subset of jq. It omits quoted paths, object iteration, expressions
-and computed projection fields. Each input is held in memory. The standard
-JSON decoder tries a single document first, then ljq processes non-blank
-lines individually. Duplicate input keys and nesting beyond 128 levels are
+and computed projection fields. Each input is held in memory. ljq tries a
+single document first, then processes non-blank lines individually.
+Duplicate input keys and nesting beyond 128 levels are
 rejected. Errors can follow output from earlier records.
+
+For field lookups and projections, ljq can decode records selectively,
+including records visited by array iteration. It checks every field but
+only builds values for names that might be needed. Escapes, nested
+values, possible duplicate keys and numbers outside the simple integer
+case send the document or line to the standard JSON decoder. A complete
+array must parse before any of its results are written.

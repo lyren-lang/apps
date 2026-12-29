@@ -138,3 +138,64 @@ class JqTests(unittest.TestCase):
                 self.invoke(".", data=bad, success=False)
         self.invoke(".[]", data=b"null", success=False)
         self.invoke(".x", data=b"1", success=False)
+
+    def test_unobserved_fields_still_validate(self):
+        prefix = b'{"x":1,"unused":'
+        for value in [
+            b"01",
+            b"1.",
+            b"1e",
+            b"1e9999",
+            b"true"[:-1],
+            b"false"[:-1] + b"E",
+            b"null"[:-1],
+            b'"bad\x1f"',
+            rb'"\z"',
+            rb'"\ud800"',
+            b'"\xff"',
+            b"[0,]",
+            b'{"a":1,"a":2}',
+            b"[" * 128 + b"0" + b"]" * 128,
+        ]:
+            with self.subTest(value=value):
+                bad = prefix + value + b"}"
+                self.assertEqual(self.invoke(".x", data=bad, success=False), b"")
+                self.assertEqual(
+                    self.invoke(
+                        ".[] | .x", data=b'[{"x":2},' + bad + b"]", success=False
+                    ),
+                    b"",
+                )
+        for key in [b"unused", rb"un\u0075sed"]:
+            bad = prefix + b'0,"' + key + b'":true}'
+            self.assertEqual(
+                self.invoke(".x", data=b'{"x":2}\n' + bad, success=False), b"2\n"
+            )
+
+    def test_field_selection_and_fallback(self):
+        data = (
+            b'[ {"n":0,"s":"first","a":null},\r\n'
+            rb'{"n":3,"\u0073":"A\nB","nested":[true]},'
+            b'{"s":"last","n":999999999999999999,"flag":false} ]'
+        )
+        self.assertEqual(
+            self.invoke("-cr", ".[] | select(.n > 0) | {s,n}", data=data),
+            b'{"s":"A\\nB","n":3}\n{"s":"last","n":999999999999999999}\n',
+        )
+        data = b'{"x":1,"y":2,"z":3}'
+        self.assertEqual(self.invoke("-c", "select(.x > 0)", data=data), data + b"\n")
+        self.assertEqual(
+            self.invoke("select(.y > 1) | select(.z < 4) | .x", data=data), b"1\n"
+        )
+        self.assertEqual(
+            self.invoke(".x", data=b'{"skip":"' + b"a" * 131072 + b'","x":0}'), b"0\n"
+        )
+
+    def test_colliding_names_and_integer_boundaries(self):
+        data = b'{"abcde":1,"axcye":2}'
+        self.assertEqual(self.invoke(".axcye", data=data), b"2\n")
+        self.assertEqual(self.invoke(".abcde", data=b'{"axcye":2}'), b"null\n")
+        for number in [b"999999999999999999", b"1000000000000000000", b"-1"]:
+            with self.subTest(number=number):
+                data = b'{"x":' + number + b',"ignore":true}'
+                self.assertEqual(self.invoke(".x", data=data), number + b"\n")
