@@ -266,14 +266,17 @@ let octet : bytes -> u32 -> u32 :=
   | data i when i < slice.len data -> u32 data[i]
   | _ _ -> 0
 
+// The caller zeroes the block, so the words after a partial one need no stores.
 let load : bytes -> u32 -> u32 -> mut (array u32 16) -> () / state, diverge :=
-  | data at i m when i < 16 -> (
-    m[i] := (
-      octet data at | (
-        octet data (at + 1) << 8
-      ) | (octet data (at + 2) << 16) | (octet data (at + 3) << 24)
-    );
+  | data at i m when i < 16 ∧ at < 4294967292 ∧ at + 3 < slice.len data -> (
+    let low  := u32 data[at] | (u32 data[at + 1] << 8);
+    let high := u32 data[at + 2] | (u32 data[at + 3] << 8);
+    m[i] := low | (high << 16);
     load data (at + 4) (i + 1) m
+  )
+  | data at i m when i < 16 ∧ at < slice.len data -> (
+    let tail := data[at..slice.len data];
+    m[i] := u32 tail[0] | (octet tail 1 << 8) | (octet tail 2 << 16);
   )
   | _ _ _ _ -> ()
 
