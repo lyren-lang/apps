@@ -28,14 +28,18 @@ Duplicate input keys and nesting beyond 128 levels are
 rejected. Errors can follow output from earlier records.
 
 For a single field or a projection after optional single-field selections,
-ljq can use the original spelling of simple scalar values. It checks every
-field and stores byte offsets in a reusable table. Every lookup checks the
+ljq tries to read a complete object directly from the input, both for a
+single document and for each line of a stream. It checks every field and
+stores byte offsets in a reusable table. Every lookup checks the
 name and whether the slot belongs to the current record. Escapes, nested
 values, possible duplicate keys and numbers outside the simple integer
 case send the document or line to the standard JSON decoder. A later line
 can use the table again.
 
-For a leading array iteration, ljq checks the closing bracket and trailing
-whitespace before writing any result. Once a page of output is full, it
-continues validation and remembers where to resume rendering. A failed
-scan discards the pending page before trying the standard decoder.
+When `.[]` is followed by the single-field or projection pipeline above,
+the direct scan checks the closing bracket and trailing whitespace before
+writing any result. Once a page of output is full, it continues validation
+and remembers where to resume rendering. A failed scan discards the
+pending page before trying the standard decoder. The standard decoder
+evaluates elements in order, so a later type error can follow earlier
+output.
