@@ -48,6 +48,14 @@ class DiskUsage(unittest.TestCase):
         )
         self.assertEqual(self.invoke("-b", "dir/loop/", status=1), b"")
 
+    def test_trailing_separators_require_a_directory(self):
+        (self.root / "dir").mkdir()
+        (self.root / "dir" / "file").write_bytes(b"abc")
+        (self.root / "link").symlink_to("dir")
+        self.assertEqual(self.invoke("-b", "dir///"), b"3\tdir\n")
+        self.assertEqual(self.invoke("-b", "dir//file///", status=1), b"")
+        self.assertEqual(self.invoke("-b", "link///", status=1), b"")
+
     def test_file_sizes(self):
         total = 0
         for size in (0, 1, 65535, 65536, 65537, 2**32 + 17):
