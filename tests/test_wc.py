@@ -79,6 +79,17 @@ class Counts(unittest.TestCase):
                     f"{data.count(10):7} {len(data.split()):7} {n:7}\n".encode(),
                 )
 
+    def test_line_masks_across_ascii_and_binary_blocks(self):
+        ascii_block = b"\n\x0b\x7f\x00" * 8
+        for lane in range(32):
+            binary = bytearray(ascii_block)
+            binary[lane] = 0x8A
+            data = ascii_block * 2047 + binary + ascii_block + b"\n"
+            with self.subTest(lane=lane):
+                self.assertEqual(
+                    self.run_wc("-l", data=data), f"{data.count(10)}\n".encode()
+                )
+
     def test_word_transitions_across_groups_and_reads(self):
         for n in (8, 16, 24, 32, 64, 65536):
             for boundary in (b"ab", b"a ", b"\tb", b"\n\n"):

@@ -49,14 +49,6 @@ let sigma0 : u32 -> u32 :=
 let sigma1 : u32 -> u32 :=
   | x -> rotate 17 x ^ rotate 19 x ^ (x >> 10)
 
-let expand : u32 -> mut (array u32 64) -> () / state, diverge :=
-  | i w when 16 ≤ i ∧ i < 63 -> (
-    w[i] := w[i - 16] + sigma0 w[i - 15] + w[i - 7] + sigma1 w[i - 2];
-    w[i + 1] := w[i - 15] + sigma0 w[i - 14] + w[i - 6] + sigma1 w[i - 1];
-    expand (i + 2) w
-  )
-  | _ _ -> ()
-
 let temp1 : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e f g h word -> (
     let choose := g ^ (e & (f ^ g));
@@ -70,7 +62,7 @@ let temp2 : u32 -> u32 -> u32 -> u32 :=
   )
 
 let rounds :
-  u32 -> ref (array u32 64) -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
+  u32 -> mut (array u32 64) -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
     mut (array u32 8) -> () / state, diverge :=
   | i w a b c d e f g h sum when i < 61 -> (
     let t0 := temp1 e f g h (constants[i] + w[i]);
@@ -85,6 +77,20 @@ let rounds :
     let t3 := temp1 e2 e1 e0 e (constants[i + 3] + w[i + 3]);
     let a3 := t3 + temp2 a2 a1 a0;
     let e3 := a + t3;
+    // Expand the next four words while the current four are still live.
+    // After word 63 the last sixteen rounds only consume the schedule.
+    match i with
+      | k when k < 45 -> (
+        let p0 := (w[i] + w[i + 9]) + (sigma0 w[i + 1] + sigma1 w[i + 14]);
+        let p1 := (w[i + 1] + w[i + 10]) + (sigma0 w[i + 2] + sigma1 w[i + 15]);
+        let p2 := (w[i + 2] + w[i + 11]) + (sigma0 w[i + 3] + sigma1 p0);
+        let p3 := (w[i + 3] + w[i + 12]) + (sigma0 w[i + 4] + sigma1 p1);
+        w[i + 16] := p0;
+        w[i + 17] := p1;
+        w[i + 18] := p2;
+        w[i + 19] := p3;
+      )
+      | _             -> ();
     rounds (i + 4) w a3 a2 a1 a0 e3 e2 e1 e0 sum
   )
   | _ _ a b c d e f g h sum -> (
@@ -102,7 +108,6 @@ let blocks :
   bytes -> u32 -> mut (array u32 8) -> mut (array u32 64) -> () / state, diverge :=
   | data at sum w when at < slice.len data -> (
     schedule data at 0 w;
-    expand 16 w;
     rounds 0 w sum[0] sum[1] sum[2] sum[3] sum[4] sum[5] sum[6] sum[7] sum;
     blocks data (at + 64) sum w
   )
@@ -266,14 +271,25 @@ let octet : bytes -> u32 -> u32 :=
   | data i when i < slice.len data -> u32 data[i]
   | _ _ -> 0
 
+let little : u8 -> u8 -> u8 -> u8 -> u32 :=
+  | a b c d -> (u32 a | (u32 b << 8) | (u32 c << 16) | (u32 d << 24))
+
+// The caller zeroes the block, so the words after a partial one need no stores.
 let load : bytes -> u32 -> u32 -> mut (array u32 16) -> () / state, diverge :=
-  | data at i m when i < 16 -> (
-    m[i] := (
-      octet data at | (
-        octet data (at + 1) << 8
-      ) | (octet data (at + 2) << 16) | (octet data (at + 3) << 24)
-    );
+  | data at i m when i < 13 ∧ at < 4294967280 ∧ at + 15 < slice.len data -> (
+    m[i] := little data[at] data[at + 1] data[at + 2] data[at + 3];
+    m[i + 1] := little data[at + 4] data[at + 5] data[at + 6] data[at + 7];
+    m[i + 2] := little data[at + 8] data[at + 9] data[at + 10] data[at + 11];
+    m[i + 3] := little data[at + 12] data[at + 13] data[at + 14] data[at + 15];
+    load data (at + 16) (i + 4) m
+  )
+  | data at i m when i < 16 ∧ at < 4294967292 ∧ at + 3 < slice.len data  -> (
+    m[i] := little data[at] data[at + 1] data[at + 2] data[at + 3];
     load data (at + 4) (i + 1) m
+  )
+  | data at i m when i < 16 ∧ at < slice.len data -> (
+    let tail := data[at..slice.len data];
+    m[i] := u32 tail[0] | (octet tail 1 << 8) | (octet tail 2 << 16);
   )
   | _ _ _ _ -> ()
 

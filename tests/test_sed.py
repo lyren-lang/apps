@@ -94,7 +94,7 @@ class SedTests(unittest.TestCase):
                     )
 
     def test_first_hit_in_each_byte_position(self):
-        for offset in range(8):
+        for offset in range(16):
             with self.subTest(offset=offset):
                 first = b"x" * offset + b"a\x60ab\x00\xffab\n"
                 last = "燕abc\n".encode()
@@ -102,6 +102,20 @@ class SedTests(unittest.TestCase):
                 self.check_output(["s/ab/Z/g"], data, data.replace(b"ab", b"Z"))
                 self.check_output(["/ab/d"], data, b"miss\n")
                 self.check_output(["-n", "/ab/p"], data, first + last)
+                self.check_output(
+                    ["s/ab/Z/"],
+                    data,
+                    first.replace(b"ab", b"Z", 1)
+                    + b"miss\n"
+                    + last.replace(b"ab", b"Z"),
+                )
+
+    def test_repeated_prefixes_and_adjacent_hits(self):
+        miss = b"a" * 64 + b"\n"
+        hit = b"a" * 31 + b"bab\n"
+        data = miss + hit + b"aba"
+        self.check_output(["-n", "/ab/p"], data, hit + b"aba")
+        self.check_output(["s/ab/Z/g"], data, miss + b"a" * 30 + b"ZZ\nZa")
 
     def test_literal_edits_respect_line_boundaries(self):
         data = b"a\nb\n\nabab\nab"
@@ -111,6 +125,36 @@ class SedTests(unittest.TestCase):
         self.check_output(["s/ab//g"], data, b"a\nb\n\n\n")
         self.check_output(["s/ab/X/"], data, b"a\nb\n\nXab\nX")
         self.check_output(["/ab/p"], data, b"a\nb\n\nabab\nabab\nab\nab")
+
+    def test_commands_see_the_latest_line(self):
+        args = [
+            "-n",
+            "-e",
+            "p",
+            "-e",
+            "s/a//g",
+            "-e",
+            "p",
+            "-e",
+            "/b/d",
+            "-e",
+            "s/c/C/",
+            "-e",
+            "p",
+        ]
+        self.check_output(args, b"a\nabc\n\nac", b"a\n\n\nabc\nbc\n\n\n\nac\nc\nC")
+
+    def test_replacement_bytes_and_expansion(self):
+        args = ["-E", "-e", "s/a/long text/g", "-e", r"s/([0-9]+)/\&\1&\\/g"]
+        self.check_output(args, b"a71\xff\na9", b"long text&7171\\\xff\nlong text&99\\")
+
+    def test_split_line_then_multiple_edits(self):
+        prefix = b"z" * 65535
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "split"
+            path.write_bytes(prefix + b"ab\nab\nab\nab")
+            args = ["-e", "s/ab/x/", "-e", "2,3s/x/yz/", "-e", "/yz/p", path]
+            self.check_output(args, b"", prefix + b"x\nyz\nyz\nyz\nyz\nx")
 
     def test_invalid_input(self):
         cases = [

@@ -27,9 +27,19 @@ single document first, then processes non-blank lines individually.
 Duplicate input keys and nesting beyond 128 levels are
 rejected. Errors can follow output from earlier records.
 
-For field lookups and projections, ljq decides once per input which names
-the filter can use. It checks every field in each record, including array
-items, but only builds values for names that might be needed. Escapes, nested
+For a single field or a projection after optional single-field selections,
+ljq tries to read a complete object directly from the input, both for a
+single document and for each line of a stream. It checks every field and
+stores byte offsets in a reusable table. Every lookup checks the
+name and whether the slot belongs to the current record. Escapes, nested
 values, possible duplicate keys and numbers outside the simple integer
-case send the document or line to the standard JSON decoder. A complete
-array must parse before any of its results are written.
+case send the document or line to the standard JSON decoder. A later line
+can use the table again.
+
+When `.[]` is followed by the single-field or projection pipeline above,
+the direct scan checks the closing bracket and trailing whitespace before
+writing any result. Once a page of output is full, it continues validation
+and remembers where to resume rendering. A failed scan discards the
+pending page before trying the standard decoder. The standard decoder
+evaluates elements in order, so a later type error can follow earlier
+output.

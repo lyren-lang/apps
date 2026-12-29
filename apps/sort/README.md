@@ -22,24 +22,35 @@ printf '10\n2\n02\n' | .work/bin/lsort -nu
 - `--help` prints usage. Argument, I/O and arena allocation errors return 2.
 
 The sort is single-threaded and accepts only `--parallel=1`. The line
-scanner looks for the first LF in each group of eight bytes. Lexical
+scanner tests two groups of eight bytes for LF, in order. Lexical
 comparisons read four bytes at a time within each record. Both handle
 the remaining bytes individually.
 
-A stable radix sort alternates between two record tables, skipping common
-prefixes and copying a finished group back only if it ends in the spare
-table. It partitions lexical groups from 24 records and numeric groups
-from 48. Stable insertion sort handles short runs, with merge sort for
-larger runs below the radix threshold or beyond the depth limit.
+A stable radix sort alternates between two record tables. It skips the common
+prefix of a lexical group before counting buckets. For groups of at least
+48 records, it checks whether every suffix has two bytes and the high
+nibble of each byte is constant across the group. In that case the two
+low nibbles form one radix digit in byte order. A short suffix or a change
+in either high nibble selects the ordinary single-byte partition.
+
+Once the counts cover the group, the remaining buckets are empty. The
+sort copies a finished group back only if it ends in the spare table.
+It partitions lexical groups from 24 records and numeric groups from 48.
+Stable insertion sort handles runs of fewer than 24 records. Larger runs
+below the radix threshold or beyond the depth limit use merge sort.
 
 For plain integers with a single spelling per value, lsort can keep a
-count and one input slice per key. Numeric order follows the table keys.
-Lexical order still compares the bytes, sorting just the distinct slices
-and repeating each as needed. The table uses 64 to 262,144 slots according
-to input size. If the key range exceeds the table or a record needs decimal
-or tie handling, the whole input goes through the general sort. For numeric
-order it uses a saturating integer prefix and compares decimals exactly
-for ties.
+count and one input slice per key. The parser reads pairs of digits while
+both fit below the saturation limit. Numeric order follows the table keys.
+Lexical order visits decimal prefixes before their extensions, first for
+negative magnitudes and then for non-negative values. It skips branches
+that cannot intersect the observed range and repeats each slice as needed.
+The table uses 64 to 262,144 slots according to input size. It starts with
+empty slots in blocks of eight. The sign occupies zero or one byte, so
+that width also gives the sign of the numeric key without a second test.
+If the key range exceeds the table or a record needs decimal or tie handling, the
+whole input goes through the general sort. For numeric order it uses a
+saturating integer prefix and compares decimals exactly for ties.
 
 The input, two record tables and buffered output must fit a 512 MiB arena.
 The numeric count table has a separate 8 MiB arena.

@@ -58,12 +58,29 @@ class HashTests(unittest.TestCase):
                     self.invoke("--sha256", "-", data=data), sha_line(data)
                 )
 
+    def test_sha256_distinct_words_across_blocks(self):
+        data = b"".join((i * 0x10203).to_bytes(4, "big") for i in range(64))
+        for n in (127, 128, 129, 191, 192, 193, 256):
+            with self.subTest(size=n):
+                self.assertEqual(
+                    self.invoke("--sha256", data=data[:n]), sha_line(data[:n])
+                )
+
     def test_blake3_vectors(self):
         vectors = {
             0: "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+            15: "163475fc98871015d19097d29536653bdeac6a9c3a18ad4b3a629cfaa1bbf32e",
+            16: "a6a492965517a830cb75fdb713465aa465f2f098233896fea44c1d98268bf9e3",
+            17: "8462aa7be93b09fda7b93cf9f9cddb703f6dd2cc0c8edd5f9eee092edf8abf0c",
+            31: "bda80c7fe2db38be6387b35c870bd7728d67b7b6cc5eb9b0e5c7dcb21ea754c2",
+            32: "e528e95798037df410543d9f31e396ecdd458d71b157d6014398bae32fb56c65",
+            33: "4f4e6c1dffd3a6c9959876d15aa96b5fb0da8632b995f6ca2e30503f2829fa29",
             63: "e9bc37a594daad83be9470df7f7b3798297c3d834ce80ba85d6e207627b7db7b",
             64: "4eed7141ea4a5cd4b788606bd23f46e212af9cacebacdc7d1f4c6dc7f2511b98",
             65: "de1e5fa0be70df6d2be8fffd0e99ceaa8eb6e8c93a63f2d8d1c30ecb6b263dee",
+            194: "0e5c8cac8661288121e31c8576c1dc7765a055cb1a21cc0def66bbf94884b656",
+            195: "ad97e546639135f721261973986fe2a90bcef187c47225f78808b59be6ecaa9e",
+            196: "1d51a3902c7c4c164d2868e468a3c8bc5668291cce4d8be97c419710835d470c",
             1023: "10108970eeda3eb932baac1428c7a2163b0e924c9a9e25b35bba72b28f70bd11",
             1024: "42214739f095a406f3fc83deb889744ac00df831c10daa55189b5d121c855af7",
             1025: "d00278ae47eb27b34faecf67b4fe263f82d5412916c1ffd97c8cb7fb814b8444",
@@ -73,6 +90,8 @@ class HashTests(unittest.TestCase):
             65535: "de7d0f4c044c56f56e0c5f7ab247be9491c4520e8688f0f0d25406f46fdfbd03",
             65536: "68d647e619a930e7b1082f74f334b0c65a315725569bdc123f0ee11881717bfe",
             65537: "7c99f9840a73dfcb6e5bfe4ff6d1558acab7e015640790c26411818bdbe17eca",
+            65538: "c2bcd50bb7835037cf5b22f9c19d277982d4501114e82a756752e24f87a63890",
+            65539: "d90d62e6b738b6e9066d0f8605e0e688b3f1a8daf1631a6dd09f89821cc21574",
             66560: "ac803d7940a0bb6c8c8c2bd5235da72b3aa79af0738707c1fa7230714bdc9579",
             131072: "306baba93b1a393cbd35172837c98b0f59a41f64e1b2682ae102d8b2534b9e1c",
             131073: "f837d4254d24ba3d50fe3743d46e4af6db5f5d6ab0469197d94e7ba1e906c4d8",

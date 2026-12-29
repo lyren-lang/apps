@@ -49,7 +49,7 @@ let read :
 // A missing bit proves that no equal line occurs in the opposite text.
 // Collisions keep candidates for an exact comparison or the general diff.
 let capacity : u32 -> u32 -> u32 / diverge :=
-  | n k when 16 * k < n ∧ k < 262144 -> capacity n (2 * k)
+  | n k when 8 * k < n ∧ k < 262144 -> capacity n (2 * k)
   | _ k -> k
 
 let clear : u32 -> u64 :=
@@ -69,11 +69,14 @@ let marks : u64 -> u64 :=
     (a | b | c)
   )
 
-let remember : u64 -> u32 -> mut (vec u64) -> () / state :=
+let remember : u64 -> u32 -> mut (vec u64) -> bool / state :=
   | h i seen when i < vec.len seen -> (
-    seen[i] := seen[i] | marks h;
+    let bits  := marks h;
+    let prior := seen[i];
+    seen[i] := prior | bits;
+    decide_bool (prior & bits = bits)
   )
-  | _ _ _ -> ()
+  | _ _ _ -> true
 
 let possible : u64 -> u32 -> slice u64 -> bool :=
   | h i seen when i < slice.len seen -> (
@@ -108,10 +111,12 @@ let tail : bytes -> u32 -> u32 -> u64 -> (u32, u64) :=
   )
   | _ i pos h -> (pos + i, hash.mix h)
 
+// Only a line whose bits were all present can be a repeat. Record
+// such candidates separately so the presence filter keeps its full width.
 let index :
-  bytes -> u32 -> mut (vec u32) -> mut (vec u64) ->
+  bytes -> u32 -> mut (vec u32) -> mut (vec u64) -> mut (vec u64) ->
     () / alloc, fail oom, state, diverge :=
-  | data i starts seen -> (
+  | data i starts seen twice -> (
     match vec.push i starts with
       | err _ -> fail (oom ())
       | ok _  -> ();
@@ -119,8 +124,17 @@ let index :
       | false -> ()
       | true  -> (
         let (end, h) := scan data[i..slice.len data] i hash.start;
-        remember h (slot h (vec.len seen)) seen;
-        index data end starts seen
+        let k := slot h (vec.len seen);
+        match remember h k seen with
+          | false -> ()
+          | true  -> (
+            match vec.len twice with
+              | 0 -> vec.grow (vec.len seen) clear twice
+              | _ -> ();
+            let _ := remember h k twice;
+            ()
+          );
+        index data end starts seen twice
       )
   )
 
@@ -132,43 +146,124 @@ let line : str -> slice u32 -> u32 -> str :=
   )
   | _ _ _ -> ""
 
-let skip : str -> slice u32 -> u32 -> slice u64 -> u32 / diverge :=
-  | source offsets i other when i < slice.len offsets - 1 -> (
-    let (_, h) := scan (str.bytes (line source offsets i)) 0 hash.start;
-    match possible h (slot h (slice.len other)) other with
-      | false -> skip source offsets (i + 1) other
-      | true  -> i
-  )
-  | _ _ i _ -> i
-
 let edit := (
-  a : u32,
-  b : u32,
-  x : u32,
-  y : u32
+  a  : u32,
+  b  : u32,
+  x  : u32,
+  y  : u32,
+  at : u32
 )
 
-// If all remaining lines pair in order, every shortest script must keep
-// every pair, even when the lines repeat.
+let agrees : str -> str -> u32 -> bool :=
+  | row new at when at ≤ str.len new ∧ str.len row ≤ str.len new - at -> (
+    let end := at + str.len row;
+    match str.slice at end new with
+      | ok part when text.equal row part ->
+        decide_bool (end = str.len new) ∨ text.ends "\n" row
+      | _                                -> false
+  )
+  | _ _ _ -> false
+
+let equal_span : str -> str -> slice u32 -> u32 -> u32 -> u32 -> bool :=
+  | old new xs a end pos when a < slice.len xs ∧ end < slice.len xs -> (
+    match str.slice xs[a] xs[end] old with
+      | ok group -> agrees group new pos
+      | err _    -> false
+  )
+  | _ _ _ _ _ _ -> false
+
+let added :
+  bytes -> slice u64 -> u32 -> u32 -> mut (vec u32) ->
+    (u32, u32) / alloc, fail oom, state, diverge :=
+  | data seen j pos ys when pos < slice.len data -> (
+    let (end, h) := scan data[pos..slice.len data] pos hash.start;
+    match possible h (slot h (slice.len seen)) seen with
+      | true  -> (j, pos)
+      | false -> (
+        match vec.push end ys with
+          | err _ -> fail (oom ())
+          | ok _  -> added data seen (j + 1) end ys
+      )
+  )
+  | _ _ j pos _ -> (j, pos)
+
+let unique : u64 -> slice u64 -> bool :=
+  | _ seen when slice.len seen = 0 -> true
+  | h seen -> ¬possible h (slot h (slice.len seen)) seen
+
+let mark_lines : bytes -> u32 -> mut (vec u64) -> () / state, diverge :=
+  | data pos other when pos < slice.len data -> (
+    let (end, h) := scan data[pos..slice.len data] pos hash.start;
+    let _ := remember h (slot h (vec.len other)) other;
+    mark_lines data end other
+  )
+  | _ _ _ -> ()
+
+// Repeated deletions need a second test. Build the other filter only on demand.
+let absent : u64 -> str -> mut (vec u64) -> bool / alloc, fail oom, state, diverge :=
+  | h new other -> (
+    match vec.len other with
+      | 0 -> (
+        vec.grow (capacity (str.len new) 64) clear other;
+        mark_lines (str.bytes new) 0 other
+      )
+      | _ -> ();
+    ¬possible h (slot h (vec.len other)) (vec.view other)
+  )
+
+let removed :
+  str -> str -> slice u32 -> slice u64 -> u32 -> u32 -> mut (vec u64) ->
+    u32 / alloc, fail oom, state, diverge :=
+  | old new xs seen i pos other when i < slice.len xs - 1 -> (
+    let row := line old xs i;
+    match agrees row new pos with
+      | true  -> i
+      | false -> (
+        let (_, h) := scan (str.bytes row) 0 hash.start;
+        match unique h seen ∨ absent h new other with
+          | true  -> removed old new xs seen (i + 1) pos other
+          | false -> 0xffffffff
+      )
+  )
+  | _ _ _ _ i _ _ -> i
+
+// Insertions cannot occur in the old text. A unique deleted line cannot
+// match a retained line. Only return a script if all retained lines pair.
 let align :
-  str -> str -> slice u32 -> slice u32 -> slice u64 -> slice u64 -> u32 -> u32 ->
-    list edit -> option (list edit) / alloc, fail oom, diverge :=
-  | old new xs ys first second a b edits
-    when a < slice.len xs - 1
-      ∧ b < slice.len ys - 1
-      ∧ text.equal (line old xs a) (line new ys b) ->
-        align old new xs ys first second (a + 1) (b + 1) edits
-  | _ _ xs ys _ _ a b edits when (a = slice.len xs - 1) ∧ (b = slice.len ys - 1) ->
+  str -> str -> slice u32 -> slice u64 -> slice u64 -> u32 -> u32 -> u32 -> list edit ->
+    mut (vec u32) -> mut (vec u64) ->
+    option (list edit) / alloc, fail oom, state, diverge :=
+  | old new xs present repeated a b pos edits ys other
+    when a < slice.len xs
+      ∧ 9 < slice.len xs - a
+      ∧ decide_bool (a & 7 = 0)
+      ∧ equal_span old new xs a (a + 8) pos -> (
+        let next := pos + (xs[a + 8] - xs[a]);
+        align old new xs present repeated (a + 8) (b + 8) next edits ys other
+      )
+  | old new xs present repeated a b pos edits ys other
+    when a < slice.len xs
+      ∧ 1 < slice.len xs - a
+      ∧ equal_span old new xs a (a + 1) pos -> (
+        let next := pos + (xs[a + 1] - xs[a]);
+        align old new xs present repeated (a + 1) (b + 1) next edits ys other
+      )
+  | _ new xs _ _ a _ pos edits _ _ when (a = slice.len xs - 1) ∧ (pos = str.len new) ->
     some (list.reverse edits)
-  | old new xs ys first second a b edits -> (
-    let x := skip old xs a second;
-    let y := skip new ys b first;
-    match decide_bool ((a = x) ∧ (b = y)) with
-      | true  -> none
-      | false ->
-        align old new xs ys first second x y (
-          cons (edit (a := a, b := b, x := x, y := y), edits)
-        )
+  | old new xs present repeated a b pos edits ys other -> (
+    let start := vec.len ys;
+    match vec.push pos ys with
+      | ok _  -> ()
+      | err _ -> fail (oom ());
+    let (y, next) := added (str.bytes new) present b pos ys;
+    let x := removed old new xs repeated a next other;
+    match x with
+      | 0xffffffff               -> none
+      | _ when (x = a) ∧ (y = b) -> none
+      | _ ->
+        align old new xs present repeated x y next (
+          cons (edit (a := a, b := b, x := x, y := y, at := start), edits)
+        ) ys other
   )
 
 let emit :
@@ -218,7 +313,7 @@ let body :
   | old new xs ys i end (cons (e, rest)) page -> (
     emit " " old xs i e.a page;
     emit "-" old xs e.a e.x page;
-    emit "+" new ys e.b e.y page;
+    emit "+" new ys e.at (e.at + (e.y - e.b)) page;
     body old new xs ys e.x end rest page
   )
   | old _ xs _ i end nil page -> emit " " old xs i end page
@@ -243,18 +338,17 @@ let render :
 let patch :
   u32 -> (str, str) -> (str, str) -> string / alloc, fail oom, state, diverge :=
   | n (a, old) (b, new) -> (
-    let room   := arena 4294967295;
-    let xs     := mut (vec.empty_in room ());
-    let ys     := mut (vec.empty_in room ());
-    let first  := mut (vec.empty_in room ());
-    let second := mut (vec.empty_in room ());
+    let room  := arena 4294967295;
+    let xs    := mut (vec.empty_in room ());
+    let ys    := mut (vec.empty_in room ());
+    let first := mut (vec.empty_in room ());
+    let other := mut (vec.empty_in room ());
+    let twice := mut (vec.empty_in room ());
     vec.grow (capacity (str.len old) 64) clear first;
-    vec.grow (capacity (str.len new) 64) clear second;
-    index (str.bytes old) 0 xs first;
-    index (str.bytes new) 0 ys second;
-    match align old new (vec.view xs) (vec.view ys) (vec.view first) (
-      vec.view second
-    ) 0 0 nil with
+    index (str.bytes old) 0 xs first twice;
+    match align old new (vec.view xs) (vec.view first) (
+      vec.view twice
+    ) 0 0 0 nil ys other with
       | none -> diff.unified n (a, old) (b, new)
       | some edits -> (
         let page := mut (builder.empty_in room);

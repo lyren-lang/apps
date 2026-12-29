@@ -35,3 +35,11 @@ checks the prefix and final digit against the 63-bit magnitude limit before
 multiplication, without dividing for each digit. An unconditional sum over
 one column with a non-digit literal separator reads the field while locating
 the record boundary. END still sees the complete final record.
+
+Conversion starts in 32 bits. Once the prefix reaches 429496729, another
+digit may require a wider integer. Conversion continues from that point
+with the same checked 63-bit magnitude limit.
+For unconditional column sums, a non-empty digit prefix below that threshold
+can be added directly if the accumulator has room. Signs, leading whitespace,
+large prefixes and possible overflow use the full checked field conversion
+and addition path. This may read the first digits of a large field twice.

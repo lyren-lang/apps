@@ -41,6 +41,43 @@ class GrepTests(unittest.TestCase):
             long + b"\n",
         )
 
+    def test_literal_metacharacters_and_carriage_returns(self):
+        pattern = r"$()*+.?[\]^{|}"
+        line = pattern.encode() + b"!\n"
+        self.assertEqual(self.search("-F", pattern, data=b"x\n" + line), line)
+        self.assertEqual(
+            self.search("-c", "-F", "x\r", data=b"x\r\nx\ry\nx\r\r\n"), b"2\n"
+        )
+        for data in (b"hit\xff\n", b"hit\n\xff\n", b"\xc2hit\n", b"hit\nx\xff"):
+            self.assertEqual(self.search("-c", "hit", data=data, status=2), b"")
+
+    def test_compulsory_pair_across_words(self):
+        for gap in (0, 1, 6, 7, 8):
+            pattern = "p.*:" + "[a-z]" * gap + "[89]"
+            for pos in range(16):
+                with self.subTest(gap=gap, pos=pos):
+                    head = b"." * pos + b"p:" + b"x" * gap
+                    found = head + b"8" + b"." * 23 + b"\n"
+                    miss = head + b"7" + b"." * 23 + b"\n"
+                    self.assertEqual(self.search(pattern, data=found), found)
+                    self.assertEqual(self.search(pattern, data=miss + found), found)
+                    bad = b":" + b"." * pos + b"\xff" + b"." * 32 + b"\n"
+                    self.assertEqual(self.search(pattern, data=bad, status=2), b"")
+                    self.assertEqual(
+                        self.search(pattern, data=found + bad, status=2), found
+                    )
+
+    def test_short_second_window(self):
+        pattern = "p.*:" + "[a-z]" * 7 + "[89]"
+        for width in (15, 16, 17, 22, 23, 24, 25, 31, 32, 33, 39, 40, 41):
+            with self.subTest(width=width):
+                line = b"p" + b"." * (width - 11) + b":abcdefg9\n"
+                self.assertEqual(self.search(pattern, data=line), line)
+                truncated = line[:-2] + b"\n"
+                self.assertEqual(self.search(pattern, data=truncated, status=1), b"")
+                bad = line[:-2] + b"\xff\n"
+                self.assertEqual(self.search(pattern, data=bad, status=2), b"")
+
     def test_boundaries(self):
         self.assertEqual(self.search("", status=1), b"")
         self.assertEqual(self.search("^$", data=b"\r\nx\n\n"), b"\n\n")
@@ -113,12 +150,28 @@ class GrepTests(unittest.TestCase):
                         )
 
     def test_skip_at_each_byte_position(self):
-        for offset in range(8):
+        for offset in range(16):
             with self.subTest(offset=offset):
                 line = b"." * offset + b"a\x60a\x60az!\n"
                 data = line + b"none\naz\n"
                 self.assertEqual(self.search("az", data=data), line + b"az\n")
-                self.search("-c", "Q", data=b"x" * offset + b"\xff\n12345678", status=2)
+                invalid = b"x" * offset + b"\xff\n" + b"." * 16 + b"Q\n"
+                self.assertEqual(self.search("-c", "Q", data=invalid, status=2), b"")
+
+    def test_first_match_before_invalid_utf8_in_the_next_word(self):
+        for line in (b"ok\n", b".ok\n"):
+            with self.subTest(line=line):
+                data = line.ljust(8, b".") + b"\xff\n......ok\n"
+                self.assertEqual(self.search("ok", data=data, status=2), line)
+                self.assertEqual(self.search("-c", "ok", data=data, status=2), b"")
+
+    def test_repeated_prefixes_before_a_multibyte_character(self):
+        miss = b"a" * 64 + "燕\n".encode()
+        hit = b"a" * 31 + "bab燕\n".encode()
+        data = miss + hit + b"aba"
+        self.assertEqual(self.search("-F", "ab", data=data), hit + b"aba\n")
+        self.assertEqual(self.search("-c", "a[b]", data=data), b"2\n")
+        self.assertEqual(self.search("ab", data=b"aa\xffab\n", status=2), b"")
 
     def test_match_before_next_read(self):
         with subprocess.Popen(

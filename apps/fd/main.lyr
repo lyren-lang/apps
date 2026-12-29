@@ -134,15 +134,27 @@ let search :
         let original := regex.problem (at := offset, what := issue.what);
         bad "${regex.message original}"
       )
-      | ok re     -> match with (attempt io_error) (
-        check_root root;
-        walk rules re (cons ((root, depth), nil)) (builder.empty_in output_space)
-      ) with
+      | ok re -> match with (attempt io_error) (search_tree rules re root depth) with
         | ok _ -> success
         | err cause -> (
           warn "lfd: ${reason cause}";
           failure 1
         )
+  )
+
+let search_tree :
+  ref filters -> regex.regex -> string -> u32 ->
+    () / alloc, fail oom, fail io_error, io, fs.read, state, diverge :=
+  | rules re root depth -> (
+    check_root root;
+    let x      := mut re;
+    let output := mut (builder.empty_in output_space);
+    match with (attempt oom) (walk rules x (cons ((root, depth), nil)) output) with
+      | ok _ -> ()
+      | err issue -> (
+        flush output;
+        fail issue
+      )
   )
 
 // Opening a named pipe to read its entries would wait for a writer.
@@ -161,21 +173,22 @@ let contents : ref string -> result fs.listing io_error / fs.read :=
     | _  -> fs.read_dir dir
 
 let walk :
-  ref filters -> regex.regex -> list (string, u32) -> builder.builder ->
+  ref filters -> mut regex.regex -> list (string, u32) -> mut builder.builder ->
     () / alloc, fail oom, fail io_error, io, fs.read, state, diverge :=
-  | _ _ nil _ -> ()
+  | _ _ nil buffer -> flush buffer
   | rules re (cons ((dir, depth), more)) buffer -> match contents dir with
-    | err cause -> fail cause
+    | err cause -> (
+      flush buffer;
+      fail cause
+    )
     | ok found  -> match depth with
       | 0 -> walk rules re more buffer
       | _ -> (
-        let prefix := path.join "" (string.view dir);
-        let (next, pending, output) := fs.entries (
-          visit rules (string.view prefix) depth
-        ) (re, more, buffer) found;
-        let page := mut output;
-        flush page;
-        walk rules next pending page
+        let prefix  := path.join "" (string.view dir);
+        let pending := fs.entries (
+          visit rules (string.view prefix) depth re buffer
+        ) more found;
+        walk rules re pending buffer
       )
 
 let flush : mut builder.builder -> () / io, state, fail io_error :=
@@ -185,13 +198,11 @@ let flush : mut builder.builder -> () / io, state, fail io_error :=
     | err cause -> fail cause
 
 let visit :
-  ref filters -> str -> u32 -> (regex.regex, list (string, u32), builder.builder) ->
-    fs.file_type -> str ->
-    (regex.regex, list (string, u32), builder.builder)
-      / alloc, fail oom, fail io_error, io, fs.read, state, diverge :=
-  | rules _ _ acc _ name when ¬rules.hidden ∧ text.starts "." name -> acc
-  | rules prefix depth (re, more, output) hint name -> (
-    let page := mut output;
+  ref filters -> str -> u32 -> mut regex.regex -> mut builder.builder ->
+    list (string, u32) -> fs.file_type -> str ->
+    list (string, u32) / alloc, fail oom, fail io_error, io, fs.read, state, diverge :=
+  | rules _ _ _ _ acc _ name when ¬rules.hidden ∧ text.starts "." name -> acc
+  | rules prefix depth x page more hint name -> (
     let kind := match hint with
       | fs.other -> (
         flush page;
@@ -205,26 +216,27 @@ let visit :
       | fs.directory -> rules.directories
       | fs.symlink   -> rules.links
       | _            -> rules.others;
-    let x := mut re;
     match allowed ∧ extension rules.extension name ∧ regex.occurs name x with
       | false -> ()
       | true  -> (
-        builder.add prefix page;
-        builder.add name   page;
-        match kind with
-          | fs.directory -> builder.add "/\n" page
-          | _            -> builder.add "\n"  page;
-        match builder.len page < 65536 with
-          | true  -> ()
-          | false -> flush page
+        let start := builder.len page;
+        match with (attempt oom) (
+          builder.add prefix page;
+          builder.add name   page;
+          match kind with
+            | fs.directory -> builder.add "/\n" page
+            | _            -> builder.add "\n"  page
+        ) with
+          | err issue -> (
+            builder.truncate start page;
+            fail issue
+          )
+          | ok _ when builder.len page < 65536 -> ()
+          | ok _ -> flush page
       );
     match kind with
-      | fs.directory when 1 < depth -> (
-        x,
-        cons (("${prefix}${name}", depth - 1), more),
-        page
-      )
-      | _                           -> (x, more, page)
+      | fs.directory when 1 < depth -> cons (("${prefix}${name}", depth - 1), more)
+      | _                           -> more
   )
 
 let accepts : ref (list string) -> fs.file_type -> bool :=

@@ -49,12 +49,57 @@ class SortTests(unittest.TestCase):
             lines(rows), lines(sorted(set(rows), reverse=True)), "-r", "-u"
         )
 
+    def test_decimal_prefix_order(self):
+        self.check_output(b"0\n", b"0\n")
+        self.check_output(b"1\n0\n-1\n0", b"-1\n0\n0\n1\n")
+        for start in (-999999999, -10005, -121, 0, 95, 999999720):
+            rows = [str(start + i).encode() for i in range(0, 270, 3)] * 32
+            self.check_output(lines(rows), lines(sorted(rows)))
+            self.check_output(
+                lines(rows), lines(sorted(set(rows), reverse=True)), "-ru"
+            )
+
+    def test_two_byte_partitions(self):
+        prefix = b"\x00\xff" * 9
+        rows = [
+            prefix + bytes((0x80 + a, 0xF0 + b)) + tail
+            for a in range(16)
+            for b in range(16)
+            for tail in (b"z", b"", b"z", b"\x00")
+        ]
+        random.Random(419).shuffle(rows)
+        for extra in ([], [b""], [b"\x81"], [b"\x90\xff"], [b"\x8a\xef"]):
+            group = rows + [prefix + value for value in extra]
+            self.check_output(lines(group), lines(sorted(group)))
+            self.check_output(
+                lines(group), lines(sorted(set(group), reverse=True)), "-ru"
+            )
+
+    def test_first_difference_in_a_block(self):
+        for offset in range(8):
+            prefix = b"p" * (17 + offset)
+            rows = [prefix + bytes([v, 0, 128, 255]) * 4 for v in (255, 128, 1, 0)]
+            self.check_output(lines(rows * 20), lines(sorted(rows * 20)))
+            self.check_output(lines(rows), lines(sorted(rows)))
+
     def test_prefixes(self):
         rows = [b"z" * 2048 + str(i).encode() for i in range(200)]
         rows += [b"z" * 2048] * 80
         self.check_output(lines(rows), lines(sorted(rows)))
         rows = [b"a" * i for i in range(180, 0, -1)]
         self.check_output(lines(rows), lines(sorted(rows)))
+
+    def test_sparse_groups_after_a_common_prefix(self):
+        for width in (0, 3, 4, 63, 64, 129):
+            with self.subTest(width=width):
+                prefix = b"p" * width
+                rows = [prefix + b"\xffz", prefix + b"\xffa", prefix] * 24
+                rows.extend([prefix + b"\x00", prefix + b"\x00\xff"] * 24)
+                rows.extend([prefix + b"\x01"] * 24)
+                self.check_output(lines(rows), lines(sorted(rows)))
+                self.check_output(
+                    lines(rows), lines(sorted(set(rows), reverse=True)), "-ru"
+                )
 
     def test_mixed_partition_depths(self):
         rows = [b"", b"z", b"z\0", b"z\xff"]
@@ -85,6 +130,18 @@ class SortTests(unittest.TestCase):
         data = lines(rows)
         self.check_output(data, lines(sorted(rows)))
         self.check_output(data, lines(sorted(rows, reverse=True)), "-r")
+
+    def test_signed_count_table_boundaries(self):
+        for edge in (31, 32):
+            with self.subTest(edge=edge):
+                values = [0, -32, edge, -1, 1, -32, edge, 0]
+                records = [str(n).encode() for n in values]
+                data = lines(records)
+                self.check_output(data, lines(sorted(set(records))), "-u")
+                self.check_output(data, lines(sorted(records, reverse=True)), "-r")
+                self.check_output(
+                    data, lines(str(n).encode() for n in sorted(values)), "-n"
+                )
 
     def test_dense_integers(self):
         rng = random.Random(17)

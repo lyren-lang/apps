@@ -16,7 +16,7 @@ let env.std.(
     argument, exit, failure, io_error, named, print, read_input_into, reason, success,
     warn, write_output
   ),
-  regex, regex.flow, regex.syntax, regex.tree,
+  regex.flow, regex.syntax, regex.tree,
   regex.code.(accepts, class_of, code, into_at, starts_text, step_at, take),
   regex.states, text, text.builder,
 )
@@ -59,21 +59,49 @@ let options :
 
 let compiled := (
   later   : bool,
+  lead    : option u8,
   machine : states.machine,
   masks   : vec u8
 )
 
-let compile : str -> compiled / alloc, fail oom, fail regex.problem, state, diverge :=
+let compile : str -> compiled / alloc, fail oom, fail tree.problem, state, diverge :=
   | source -> (
     let t     := syntax.read desk tree.regular source;
     let c     := flow.compile desk t;
     let later := ¬starts_text c.entry c;
+    let lead  := match step_at c.entry c with
+      | take (set, _) when later -> singleton 0 none set c
+      | _                        -> none;
     compiled (
       later   := later,
+      lead    := lead,
       machine := states.machine_in desk c,
       masks   := vec.empty_in desk ()
     )
   )
+
+let escape :
+  u32 -> u32 -> str -> mut builder.builder -> () / alloc, fail oom, state, diverge :=
+  | from at form page -> match str.get at form with
+    | none -> add from at form page
+    | some c when special c -> (
+      add from at form page;
+      builder.add "\\" page;
+      escape at (at + 1) form page
+    )
+    | _                     -> escape from (at + 1) form page
+
+let add : u32 -> u32 -> str -> mut builder.builder -> () / alloc, fail oom, state :=
+  | from at form page -> match str.slice from at form with
+    | ok part -> builder.add part page
+    | err _   -> ()
+
+// Match the metacharacters recognised by the regular expression parser.
+let special : u8 -> bool :=
+  | c ->
+    decide_bool (
+      (c - 40 < 4) ∨ (c - 91 < 4) ∨ (c - 123 < 3) ∨ (c = 36) ∨ (c = 46) ∨ (c = 63)
+    )
 
 let run :
   u32 -> bool -> bool -> str -> exit / alloc, fail oom, fs.read, io, state, diverge :=
@@ -81,7 +109,7 @@ let run :
     | some _ -> error "expected at most one path"
     | none   -> (
       let page := mut (builder.empty_in desk);
-      regex.escape form page;
+      escape 0 0 form page;
       let escaped := builder.view page;
       let source  := match fixed with
         | true  -> escaped
@@ -90,8 +118,8 @@ let run :
       let plain := match (str.len form < 65) ∧ (fixed ∨ (text.equal form escaped)) with
         | true  -> some form
         | false -> none;
-      match with (attempt regex.problem) (compile source) with
-        | err why -> error (regex.message why)
+      match with (attempt tree.problem) (compile source) with
+        | err why -> error (tree.message why)
         | ok made -> (
           let re     := mut made;
           let search := match plain with
@@ -99,7 +127,7 @@ let run :
             | none -> match filter re with
               | some (mark, next) -> (
                 let stop := columns next 0 re.machine.code re.masks;
-                suffix (mark, stop)
+                suffix (mark, stop, adjacent 1 1 stop (vec.view re.masks) 0)
               )
               | none -> general;
           let s   := mut (vec.empty_in desk ());
@@ -264,6 +292,17 @@ let lines :
     )
 
 let line_start : bytes -> u32 -> u32 -> u32 :=
+  | b i stop when 7 < i ∧ stop ≤ i - 8 ∧ i ≤ slice.len b -> (
+    let a := half b[i - 8] b[i - 7] b[i - 6] b[i - 5];
+    let z := half b[i - 4] b[i - 3] b[i - 2] b[i - 1];
+    let x := (u64 a | (u64 z << 32)) ^ 0x0a0a0a0a0a0a0a0a;
+    match (x - 0x0101010101010101) & (x ^ 0x8080808080808080) & 0x8080808080808080 with
+      | 0 -> line_start b (i - 8) stop
+      | _ -> previous b i stop
+  )
+  | b i stop -> previous b i stop
+
+let previous : bytes -> u32 -> u32 -> u32 :=
   | b i stop when stop < i ∧ 0 < i ∧ i ≤ slice.len b -> (
     match b[i - 1] with
       | 10 -> i
@@ -271,23 +310,31 @@ let line_start : bytes -> u32 -> u32 -> u32 :=
   )
   | _ _ _ -> 0
 
-let line_end : bytes -> u32 -> u32 :=
-  | b i when i < slice.len b -> (
-    match b[i] with
-      | 10 -> i
-      | _  -> line_end b (i + 1)
-  )
-  | b _ -> slice.len b
+let line_end : bytes -> u32 -> u32 / diverge :=
+  | b i -> match next_byte b i 10 with
+    | k when k < slice.len b ∧ (127 < b[k]) -> line_end b (k + 1)
+    | k -> k
 
 let matches :
   bool -> matcher -> mut compiled -> ref string -> u64 -> u32 -> bytes ->
     mut builder.builder -> result u64 io_error / alloc, fail oom, io, state, diverge :=
   | count search re prefix n at data out -> (
     let found := match search with
-      | exact needle        -> candidate (str.bytes needle) at data
-      | suffix (mark, stop) -> possible mark stop at data (vec.view re.masks)
-      | _                   -> at;
+      | exact needle              -> candidate (str.bytes needle) at data
+      | suffix (mark, stop, near) -> possible mark stop near at data (vec.view re.masks)
+      | _                         -> at;
     match found with
+      | i when i < slice.len data ∧ count ∧ full search i data -> (
+        let end := next_byte data i 10;
+        match end with
+          | k when k < slice.len data ∧ 127 < data[k] -> (
+            let last := line_end data k;
+            match validated (part i last data) with
+              | err cause -> err cause
+              | ok _      -> matches count search re prefix (n + 1) (last + 1) data out
+          )
+          | _ -> matches count search re prefix (n + 1) (end + 1) data out
+      )
       | i when i < slice.len data -> (
         let start := line_start data i 0;
         let end   := line_end data i;
@@ -297,6 +344,19 @@ let matches :
       )
       | _                         -> ok n
   )
+
+let full : matcher -> u32 -> bytes -> bool :=
+  | (exact key) i data when 0 < str.len key -> same (str.bytes key) 0 i data
+  | _ _ _ -> false
+
+let same : bytes -> u32 -> u32 -> bytes -> bool :=
+  | key at i data when at < slice.len key ∧ i < slice.len data -> (
+    match data[i] with
+      | c when (c = 10) ∨ (c = 13) ∨ (127 < c) -> false
+      | c when c = key[at] -> same key (at + 1) (i + 1) data
+      | _                  -> false
+  )
+  | key at _ _ -> decide_bool (at = slice.len key)
 
 let candidate : bytes -> u32 -> bytes -> u32 / diverge :=
   | key at data when 0 < slice.len key -> (
@@ -328,7 +388,7 @@ let step :
 
 let matcher := (
   | exact  str
-  | suffix (u8, u32)
+  | suffix (u8, u32, u32)
   | general
 )
 
@@ -371,6 +431,7 @@ let half : u8 -> u8 -> u8 -> u8 -> u32 :=
   | a b c d -> (u32 a | (u32 b << 8) | (u32 c << 16) | (u32 d << 24))
 
 let next_byte : bytes -> u32 -> u8 -> u32 :=
+  | data i mark when i < slice.len data ∧ ((data[i] = mark) ∨ (127 < data[i])) -> i
   | data i mark when i < slice.len data ->
     locate (slice.len data - i) data[i..slice.len data] i (
       u64 mark * 0x0101010101010101
@@ -380,21 +441,33 @@ let next_byte : bytes -> u32 -> u8 -> u32 :=
 // Only skip ASCII. Every other line still needs UTF-8 validation, even
 // when the pattern cannot match. A borrow may mark a later byte too,
 // but in little-endian order the first marked byte is always exact.
-let locate : u32 -> bytes -> u32 -> u64 -> u32 :=
-  | left data i pattern when 7 < left ∧ 7 < slice.len data -> (
-    let a    := half data[0] data[1] data[2] data[3];
-    let b    := half data[4] data[5] data[6] data[7];
+let marked : u64 -> u32 -> u32 -> u64 :=
+  | pattern a b -> (
     let word := u64 a | (u64 b << 32);
     let x    := word ^ pattern;
-    let mask := (((x - 0x0101010101010101) & (x ^ 0xffffffffffffffff)) | word)
-      & 0x8080808080808080;
-    match mask with
-      | 0 -> locate (left - 8) data[8..slice.len data] (i + 8) pattern
-      | _ -> (
-        // A one in byte k shifts k to the top byte of this sequence.
-        let first := (mask & (0 - mask)) >> 7;
-        i + u32 (((first * 0x0001020304050607) >> 56) & 7)
+    (((x - 0x0101010101010101) & (x ^ 0x8080808080808080)) | word) & 0x8080808080808080
+  )
+
+let index_of : u64 -> u32 :=
+  | mask -> (
+    // A one in byte k shifts k to the top byte of this sequence.
+    let first := (mask & (0 - mask)) >> 7;
+    u32 (((first * 0x0001020304050607) >> 56) & 7)
+  )
+
+let locate : u32 -> bytes -> u32 -> u64 -> u32 :=
+  | left data i pattern when 15 < left ∧ 15 < slice.len data -> (
+    match marked pattern (half data[0] data[1] data[2] data[3]) (
+      half data[4] data[5] data[6] data[7]
+    ) with
+      | 0    -> (
+        match marked pattern (half data[8] data[9] data[10] data[11]) (
+          half data[12] data[13] data[14] data[15]
+        ) with
+          | 0    -> locate (left - 16) data[16..slice.len data] (i + 16) pattern
+          | mask -> i + 8 + index_of mask
       )
+      | mask -> i + index_of mask
   )
   | _ data i pattern -> i + short data 0 (u8 (pattern & 255))
 
@@ -434,14 +507,84 @@ let rejected : u32 -> u32 -> u32 -> u32 -> ref code -> (u32, u32) / diverge :=
   )
   | _ _ bit mask _ -> (mask, bit)
 
-let possible : u8 -> u32 -> u32 -> bytes -> bytes -> u32 / diverge :=
-  | mark stop at data masks -> (
-    let found := next_byte data at mark;
+// The intersection gives required one bits. Its difference from the union
+// gives the bits that may vary across accepted ASCII bytes.
+let constraints : u32 -> u32 -> u32 -> u32 -> bytes -> (u32, u32) / diverge :=
+  | bit i yes no masks when i < slice.len masks -> (
+    match u32 masks[i] & bit with
+      | 0 -> constraints bit (i + 1) (yes & i) (no | i) masks
+      | _ -> constraints bit (i + 1) yes no masks
+  )
+  | _ _ yes no _ -> (yes, no ^ yes)
+
+// Pack the distance, mask and value of a second check in three bytes.
+// Prefer a two-value class to scanning only the literal before it.
+let adjacent : u32 -> u32 -> u32 -> bytes -> u32 -> u32 / diverge :=
+  | i bit stop masks best when i ≤ 8 ∧ bit < stop -> (
+    let (bits, extra) := constraints bit 0 127 0 masks;
+    let spec := (i << 16) | ((255 ^ extra) << 8) | bits;
+    match extra with
+      | 0 -> adjacent (i + 1) (bit << 1) stop masks spec
+      | n when n & (n - 1) = 0 -> spec
+      | _                      -> adjacent (i + 1) (bit << 1) stop masks best
+  )
+  | _ _ _ _ best -> best
+
+let joined : u32 -> u32 -> u64 :=
+  | low high -> (u64 low | (u64 high << 32))
+
+let pair_mask : u64 -> u64 -> u64 -> u64 -> u64 -> u64 :=
+  | mask value first a b -> (
+    let x := (a ^ first) | ((b ^ value) & mask);
+    ((((x - 0x0101010101010101) & (x ^ 0x8080808080808080)) | a) & 0x8080808080808080)
+  )
+
+// A match must pass both checks. The first non-ASCII byte still stops
+// the scan so validation sees the entire line, even when the pair fails.
+let paired : u64 -> u64 -> u64 -> u32 -> bytes -> bytes -> u32 / diverge :=
+  | mask value first i data later when 15 < slice.len data ∧ 15 < slice.len later -> (
+    let a := joined (half data[0] data[1] data[2] data[3]) (
+      half data[4] data[5] data[6] data[7]
+    );
+    let b := joined (half later[0] later[1] later[2] later[3]) (
+      half later[4] later[5] later[6] later[7]
+    );
+    match pair_mask mask value first a b with
+      | 0     -> (
+        let c := joined (half data[8] data[9] data[10] data[11]) (
+          half data[12] data[13] data[14] data[15]
+        );
+        let d := joined (half later[8] later[9] later[10] later[11]) (
+          half later[12] later[13] later[14] later[15]
+        );
+        match pair_mask mask value first c d with
+          | 0     ->
+            paired mask value first (
+              i + 16
+            ) data[16..slice.len data] later[16..slice.len later]
+          | found -> i + 8 + index_of found
+      )
+      | found -> i + index_of found
+  )
+  | _ _ first i data _ -> i + short data 0 (u8 (first & 255))
+
+let possible : u8 -> u32 -> u32 -> u32 -> bytes -> bytes -> u32 / diverge :=
+  | mark stop near at data masks -> (
+    let found := match near with
+      | 0 -> next_byte data at mark
+      | k when at < slice.len data ∧ (k >> 16) < slice.len data - at -> (
+        let mask  := u64 ((k >> 8) & 255) * 0x0101010101010101;
+        let value := u64 (k & 255) * 0x0101010101010101;
+        paired mask value (
+          u64 mark * 0x0101010101010101
+        ) at data[at..slice.len data] data[at + (k >> 16)..slice.len data]
+      )
+      | _ -> next_byte data at mark;
     match found with
       | i when i < slice.len data -> (
         match 127 < data[i] ∨ follows stop 1 (i + 1) data masks with
           | true  -> i
-          | false -> possible mark stop (i + 1) data masks
+          | false -> possible mark stop near (i + 1) data masks
       )
       | _                         -> found
   )
@@ -458,6 +601,12 @@ let follows : u32 -> u32 -> u32 -> bytes -> bytes -> bool / diverge :=
   | _ _ _ _ _ -> false
 
 let occurs : str -> mut compiled -> bool / alloc, fail oom, state, diverge :=
-  | line re -> match states.end_from re.later 0 (str.bytes line) re.machine with
-    | 0xffffffff -> false
-    | _          -> true
+  | line re -> (
+    let data  := str.bytes line;
+    let start := match re.lead with
+      | none      -> 0
+      | some mark -> next_byte data 0 mark;
+    match states.end_from re.later start data re.machine with
+      | 0xffffffff -> false
+      | _          -> true
+  )
