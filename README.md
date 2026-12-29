@@ -58,7 +58,9 @@ nix run .#bench -- wc grep --runs 12 --output .work/search.json
 nix run .#bench -- --output .work/results.json
 ```
 
-`verify` runs the selected apps' tests and the output checks without collecting timings. `bench` also takes one warm-up and six timed samples by default. Use `--warmups` and `--runs` to increase them. A full run builds both sets of tools in a temporary directory. The [Nix lock](flake.lock) pins the compilers' sources and packages. The Lyren pin includes [the runtime fix for repeated filesystem lookups](https://github.com/ubugeeei-prod/lyren/pull/5451). The [flake](flake.nix) pins Blood 0.0.26 release binaries by SHA-256.
+`verify` runs the selected apps' tests and the output checks without collecting timings. `bench` also takes one warm-up and six timed samples by default. Use `--warmups` and `--runs` to increase them. A full run builds both sets of tools in a temporary directory. The [Nix lock](flake.lock) pins the Lyren and Blood sources. The Lyren pin includes [the runtime fix for repeated filesystem lookups](https://github.com/ubugeeei-prod/lyren/pull/5451). The [package definition](package.nix) pins Blood 0.0.26 release binaries by SHA-256.
+
+With an existing nixpkgs package set, use `apps = pkgs.callPackage ./package.nix { };` directly. It builds `lyren-apps-verify` and exposes `apps.build`, `apps.bench`, `apps.check`, `apps.render`, `apps.compiler` and `apps.blood`. This uses the same locked sources without requiring flakes. Pass `revision` for a known checkout. Unlabelled local runs use `dirty` and cannot be published.
 
 Use [Run workflow](https://github.com/x-ryoppippi/lyren-apps/actions/workflows/bench.yml) to rerun both systems. Supply a full 64-digit `ubugeeei-prod/lyren` commit in **candidate** to build a second Lyren compiler and time it alongside the pinned one. Locally, pass `--compare-lyr /path/to/lyr --compare-revision REVISION` to `bench`. Both compilers must pass the same tests. Candidate and pull request results stay in the job summaries and downloadable artifacts. Only a successful run of both systems and the checks on the current `main` revision can update the charts.
 
