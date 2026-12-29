@@ -50,6 +50,26 @@ class Counts(unittest.TestCase):
                 out = self.run_wc("-wlL", data=data)
                 self.assertEqual(out, f"{1:7} {2:7} {n + 3:7}\n".encode())
 
+    def test_counts_in_every_byte_position(self):
+        for n in range(8):
+            data = b"\xff" * n + (bytes(range(256)) + b"\n\n\v\x8a\x00\n") * 269
+            with self.subTest(start=n):
+                self.assertEqual(
+                    self.run_wc("-l", data=data), f"{data.count(10)}\n".encode()
+                )
+
+                self.assertEqual(
+                    self.run_wc("-w", data=data), f"{len(data.split())}\n".encode()
+                )
+
+    def test_alternating_words_and_high_bytes(self):
+        for size in (7, 8, 9, 65535, 65536, 65537):
+            data = (b"x y\tz\x0b\x89\r\x8a\x0c\xa0\n" * 6000)[:size]
+            with self.subTest(size=size):
+                self.assertEqual(
+                    self.run_wc("-w", data=data), f"{len(data.split())}\n".encode()
+                )
+
     def test_file_operands(self):
         (self.root / "first").write_bytes(b"abc\n")
         (self.root / "-").write_bytes(b"ab\ncd\n")
