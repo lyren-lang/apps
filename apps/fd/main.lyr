@@ -1,11 +1,13 @@
 let env.core.(
-  bool.(bool, true, false),
+  array.(slice),
+  bool.(bool, decide_bool, true, false),
   effect.(attempt, diverge, fail, state),
   failure.(oom),
   mem.(alloc, arena, mut, ref),
-  num.(u32),
+  num.(u8, u32),
+  option.(some),
   result.(ok, err, result),
-  text.(str, string),
+  text.(bytes, str, string),
 )
 let env.std.(
   fs, fs.path,
@@ -14,7 +16,8 @@ let env.std.(
     write_output
   ),
   list.(list, nil, cons, any),
-  num.u32, regex, text, text.ascii, text.builder,
+  num.u32, regex, regex.code, regex.flow, regex.states, regex.syntax, regex.tree, text,
+  text.ascii, text.builder,
 )
 
 let space        := arena 4000000
@@ -106,8 +109,105 @@ let filters := (
   directories : bool,
   links       : bool,
   others      : bool,
-  extension   : list string
+  extension   : list string,
+  tag         : u32,
+  needle      : string
 )
+
+let pattern := (
+  later   : bool,
+  machine : states.machine
+)
+
+let compile : str -> pattern / alloc, fail oom, fail regex.problem, state, diverge :=
+  | source -> (
+    let t := syntax.read space tree.regular source;
+    let c := flow.compile space t;
+    pattern (later := ¬code.starts_text c.entry c, machine := states.machine_in space c)
+  )
+
+// A basename filter only needs to know that a match ended.
+let occurs : str -> mut pattern -> bool / alloc, fail oom, state, diverge :=
+  | name x -> match states.end_from x.later 0 (str.bytes name) x.machine with
+    | 0xffffffff -> false
+    | _          -> true
+
+let special : u8 -> bool :=
+  | 46  -> true
+  | 42  -> true
+  | 43  -> true
+  | 63  -> true
+  | 91  -> true
+  | 93  -> true
+  | 40  -> true
+  | 41  -> true
+  | 123 -> true
+  | 125 -> true
+  | 124 -> true
+  | 94  -> true
+  | 36  -> true
+  | 92  -> true
+  | _   -> false
+
+let plain_text : bytes -> u32 -> bool / diverge :=
+  | b i when i < slice.len b -> (
+    match special b[i] with
+      | true  -> false
+      | false -> plain_text b (i + 1)
+  )
+  | _ _ -> true
+
+let choose_tag : str -> bool -> u32 / diverge :=
+  | "" _  -> 0
+  | "." _ -> 1
+  | raw insensitive -> match plain_text (str.bytes raw) 0 with
+    | false -> 4
+    | true  -> match insensitive with
+      | true  -> 3
+      | false -> 2
+
+let non_lf : bytes -> u32 -> bool / diverge :=
+  | b i when i < slice.len b -> (
+    match b[i] with
+      | 10 -> non_lf b (i + 1)
+      | _  -> true
+  )
+  | _ _ -> false
+
+let lower_byte : u8 -> u8 :=
+  | c when 65 ≤ c ∧ c ≤ 90 -> c + 32
+  | c -> c
+
+let match_folded : bytes -> bytes -> u32 -> u32 -> bool / diverge :=
+  | pat name at j when j < slice.len pat ∧ at + j < slice.len name -> (
+    let c := lower_byte name[at + j];
+    match pat[j] with
+      | b when b = c -> match_folded pat name at (j + 1)
+      | _            -> false
+  )
+  | pat _ _ j -> decide_bool (j = slice.len pat)
+
+let has_folded : bytes -> bytes -> u32 -> u8 -> bool / diverge :=
+  | pat name i first when i < slice.len name ∧ slice.len pat ≤ slice.len name - i -> (
+    let c := lower_byte name[i];
+    match decide_bool (c = first) ∧ match_folded pat name i 1 with
+      | true  -> true
+      | false -> has_folded pat name (i + 1) first
+  )
+  | _ _ _ _ -> false
+
+let check_folded : bytes -> bytes -> bool / diverge :=
+  | pat name when 0 < slice.len pat -> has_folded pat name 0 pat[0]
+  | _ _ -> true
+
+let matches_name :
+  ref filters -> str -> mut pattern -> bool / alloc, fail oom, state, diverge :=
+  | rules name x -> match rules.tag with
+    | 0 -> true
+    | 1 -> non_lf (str.bytes name) 0
+    | 2 -> text.has (string.view rules.needle) name
+    | 3 -> check_folded (str.bytes (string.view rules.needle)) (str.bytes name)
+    | _ -> occurs name x
 
 let search :
   bool -> u32 -> list string -> list string -> string -> string ->
@@ -118,15 +218,21 @@ let search :
     let form        := match insensitive with
       | true  -> "(?i)${pat}"
       | false -> "${pat}";
+    let tag   := choose_tag (string.view pat) insensitive;
     let rules := filters (
       hidden      := hidden,
       files       := accepts kind fs.file,
       directories := accepts kind fs.directory,
       links       := accepts kind fs.symlink,
       others      := accepts kind fs.other,
-      extension   := ext
+      extension   := ext,
+      tag         := tag,
+      needle      := pat
     );
-    match with (attempt regex.problem) (regex.parse_in space (string.view form)) with
+    let expr := match tag with
+      | 4 -> string.view form
+      | _ -> "";
+    match with (attempt regex.problem) (compile expr) with
       | err issue -> (
         let offset := match insensitive ∧ 3 < issue.at with
           | true  -> issue.at - 4
@@ -143,7 +249,7 @@ let search :
   )
 
 let search_tree :
-  ref filters -> regex.regex -> string -> u32 ->
+  ref filters -> pattern -> string -> u32 ->
     () / alloc, fail oom, fail io_error, io, fs.read, state, diverge :=
   | rules re root depth -> (
     check_root root;
@@ -173,7 +279,7 @@ let contents : ref string -> result fs.listing io_error / fs.read :=
     | _  -> fs.read_dir dir
 
 let walk :
-  ref filters -> mut regex.regex -> list (string, u32) -> mut builder.builder ->
+  ref filters -> mut pattern -> list (string, u32) -> mut builder.builder ->
     () / alloc, fail oom, fail io_error, io, fs.read, state, diverge :=
   | _ _ nil buffer -> flush buffer
   | rules re (cons ((dir, depth), more)) buffer -> match contents dir with
@@ -198,7 +304,7 @@ let flush : mut builder.builder -> () / io, state, fail io_error :=
     | err cause -> fail cause
 
 let visit :
-  ref filters -> str -> u32 -> mut regex.regex -> mut builder.builder ->
+  ref filters -> str -> u32 -> mut pattern -> mut builder.builder ->
     list (string, u32) -> fs.file_type -> str ->
     list (string, u32) / alloc, fail oom, fail io_error, io, fs.read, state, diverge :=
   | rules _ _ _ _ acc _ name when ¬rules.hidden ∧ text.starts "." name -> acc
@@ -216,7 +322,7 @@ let visit :
       | fs.directory -> rules.directories
       | fs.symlink   -> rules.links
       | _            -> rules.others;
-    match allowed ∧ extension rules.extension name ∧ regex.occurs name x with
+    match allowed ∧ extension rules.extension name ∧ matches_name rules name x with
       | false -> ()
       | true  -> (
         let start := builder.len page;
@@ -257,9 +363,15 @@ let ends_in : str -> ref string -> bool :=
   | name ext -> suffix (string.view ext) name
 
 let suffix : str -> str -> bool :=
-  | ext name when str.len ext < str.len name -> (
-    match str.slice (str.len name - str.len ext) (str.len name) name with
-      | ok part -> ascii.same ext part
-      | err _   -> false
+  | ext name when 0 < str.len ext ∧ str.len ext < str.len name -> (
+    let at := str.len name - str.len ext;
+    match str.get at name with
+      | some 46 -> same_from at ext name
+      | _       -> false
   )
   | _ _ -> false
+
+let same_from : u32 -> str -> str -> bool :=
+  | at ext name -> match str.slice at (str.len name) name with
+    | ok part -> ascii.same ext part
+    | err _   -> false

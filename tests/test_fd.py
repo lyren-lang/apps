@@ -199,6 +199,48 @@ class FinderTests(unittest.TestCase):
         self.assertEqual(self.invoke("^report", "to-src"), "to-src/report.log\n")
         self.invoke("[", "pipe", status=2)
 
+    def test_literal_dot_and_extension_fast_paths(self):
+        extra = self.root / "extra"
+        extra.mkdir()
+        (extra / "File_07.LOG").write_text("a")
+        (extra / "file_07.txt").write_text("b")
+        (extra / "notlog").write_text("c")
+        (extra / "café_Log.log").write_text("d")
+        self.assertEqual(
+            sorted(self.invoke("-t", "f", "-e", "log", ".", "extra").splitlines()),
+            ["extra/File_07.LOG", "extra/café_Log.log"],
+        )
+        self.assertEqual(
+            sorted(self.invoke("-t", "f", "file_07", "extra").splitlines()),
+            ["extra/File_07.LOG", "extra/file_07.txt"],
+        )
+        self.assertEqual(
+            self.invoke("-t", "f", "File_07", "extra"),
+            "extra/File_07.LOG\n",
+        )
+        self.assertEqual(
+            self.invoke("-t", "f", "café_log", "extra"),
+            "extra/café_Log.log\n",
+        )
+        self.assertEqual(
+            sorted(self.invoke("-t", "f", "", "extra").splitlines()),
+            [
+                "extra/File_07.LOG",
+                "extra/café_Log.log",
+                "extra/file_07.txt",
+                "extra/notlog",
+            ],
+        )
+        self.assertEqual(
+            self.invoke("-t", "f", "^file_[0-9]+\\.txt$", "extra"),
+            "extra/file_07.txt\n",
+        )
+        only_nl = self.root / "only_nl"
+        only_nl.mkdir()
+        (only_nl / "\n").write_text("x")
+        self.assertEqual(self.invoke("-t", "f", ".", "only_nl"), "")
+        self.assertEqual(self.invoke("-t", "f", "", "only_nl"), "only_nl/\n\n")
+
     def test_help_and_usage(self):
         self.assertIn("Usage: lfd", self.invoke("--help"))
         for args in (
