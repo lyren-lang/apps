@@ -91,6 +91,47 @@ class AwkTests(unittest.TestCase):
             self.assertEqual(result.returncode, 2)
             self.assertEqual(result.stdout, b"")
 
+    def test_column_sum_partial_boundaries(self):
+        # Ten copies fall 15 short of the largest 32-bit partial sum.
+        small = [429496728] * 9
+        for values in (
+            small + [429496728, 15, 1],
+            small + [15, 429496728],
+            small + [16, 429496728],
+            small * 3,
+            [429496728, 429496729, 429496730, 4294967295, 4294967296, 1],
+            small + [-7, 0, 5] + small + [-4000000000, 3],
+        ):
+            data = "".join(f"x|{value}|y\n" for value in values).encode()
+            with self.subTest(values=values):
+                self.check_output(
+                    f"{sum(values)}\n".encode(),
+                    "-F|",
+                    "{s+=$2} END{print s}",
+                    data=data,
+                )
+
+    def test_column_sum_overflow_from_the_partial_sum(self):
+        limit = 9223372036854775807
+        fits = f"a|{limit - 10}\nb|4\nc|6\n".encode()
+        self.check_output(
+            f"{limit}\n".encode(), "-F|", "{s+=$2} END{print s}", data=fits
+        )
+        self.check_output(
+            f"{limit - 1}\n".encode(),
+            "-F|",
+            "{s+=$2} END{print s}",
+            data=fits + b"d|-1",
+        )
+        # A later negative value must not hide an earlier overflow.
+        for tail in (b"d|1", b"d|1\ne|-9", b"d|1\ne|\nf|-9\n"):
+            for program in ("{s+=$2} END{print s}", "{s+=$2} END{print NR}"):
+                with self.subTest(tail=tail, program=program):
+                    result = self.invoke("-F|", program, data=fits + tail)
+                    self.assertEqual(result.returncode, 2)
+                    self.assertEqual(result.stdout, b"")
+                    self.assertEqual(result.stderr, b"lawk: integer out of range\n")
+
     def test_literal_fields_respect_line_feeds_and_the_last_byte(self):
         rows = [b"x" * n + b"|" + b"y" * (n % 5) + b"|7" for n in range(40)]
         self.check_output(b"7\n" * 40, "-F|", "{print $3}", data=b"\n".join(rows))

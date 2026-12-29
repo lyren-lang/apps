@@ -39,7 +39,13 @@ the record boundary. END still sees the complete final record.
 Conversion starts in 32 bits. Once the prefix reaches 429496729, another
 digit may require a wider integer. Conversion continues from that point
 with the same checked 63-bit magnitude limit.
-For unconditional column sums, a non-empty digit prefix below that threshold
-can be added directly if the accumulator has room. Signs, leading whitespace,
-large prefixes and possible overflow use the full checked field conversion
-and addition path. This may read the first digits of a large field twice.
+
+For unconditional column sums, non-empty digit prefixes below that threshold
+gather in a 32-bit partial sum, so most records need no 64-bit arithmetic. The
+partial sum joins the checked 64-bit accumulator before any other value and at
+the end of input. It only holds non-negative values, so delaying the addition
+does not change which inputs overflow.
+
+The general conversion path handles signs, leading whitespace, empty fields
+and long digit sequences. It also handles an addition that would overflow
+the partial sum, so some fields may be read twice.

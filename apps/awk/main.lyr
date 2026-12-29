@@ -455,29 +455,35 @@ let column_number : bytes -> u32 -> u8 -> (i64, u32) / fail problem, diverge :=
   )
   | _ i _ -> (0, i)
 
+let flush : i64 -> u32 -> i64 / fail problem :=
+  | sum 0    -> sum
+  | sum part -> plus sum (i64 part)
+
 // A literal separator outside the digit range ends a positive integer.
 // Keep the last record intact because END may name any field.
+// Flush non-negative terms before a signed one can hide an earlier overflow.
 let reduce :
-  ref program -> bytes -> u8 -> u32 -> u32 -> u32 -> i64 -> u32 ->
+  ref program -> bytes -> u8 -> u32 -> u32 -> u32 -> i64 -> u32 -> u32 ->
     () / io, fail problem, diverge :=
-  | p b sep target i nr sum last when i < slice.len b -> (
+  | p b sep target i nr sum part last when i < slice.len b -> (
     let start := seek b i sep target;
     let (n, stop) := prefix b start 0;
     match n with
-      | _ when start < stop ∧ n < 429496729 ∧ sum ≤ 9223372036854775807 - i64 n ->
-        reduce p b sep target (line_end b stop + 1) (nr + 1) (sum + i64 n) i
+      | _ when start < stop ∧ n < 429496729 ∧ part ≤ 0xffffffff - n ->
+        reduce p b sep target (line_end b stop + 1) (nr + 1) sum (part + n) i
       | _ -> (
         let (x, end) := column_number b start sep;
-        reduce p b sep target (line_end b end + 1) (nr + 1) (plus sum x) i
+        let next := plus (flush sum part) x;
+        reduce p b sep target (line_end b end + 1) (nr + 1) next 0 i
       )
   )
-  | p b sep _ i nr sum last -> rows p b sep i nr sum (0 < nr) last
+  | p b sep _ i nr sum part last -> rows p b sep i nr (flush sum part) (0 < nr) last
 
 let records : ref program -> bytes -> u8 -> () / io, fail problem, diverge :=
   | p b sep -> match p.tests with
     | nil when ¬(sep = 32) ∧ (sep < 48 ∨ 57 < sep) -> (
       match p.body with
-        | add (column k) when 0 < k -> reduce p b sep k 0 0 0 0
+        | add (column k) when 0 < k -> reduce p b sep k 0 0 0 0 0
         | _                         -> rows p b sep 0 0 0 false 0
     )
     | _                                            -> rows p b sep 0 0 0 false 0
