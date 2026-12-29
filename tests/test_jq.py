@@ -203,6 +203,32 @@ class JqTests(unittest.TestCase):
             bad = b'{"x":1,' + control + b'"y":2}'
             self.assertEqual(self.invoke(".x", data=bad, success=False), b"")
 
+    def test_projection_flushes_only_complete_objects(self):
+        records = b'{"x":1}\n' * 8193 + b"null\n{}\nfalse\n"
+        expected = b'{"x":1}\n' * 8193 + b'{"x":null}\n' * 2
+        self.assertEqual(
+            self.invoke("-c", "{x}", data=records, success=False), expected
+        )
+        self.assertEqual(
+            self.invoke(".[] | {x}", data=b'[{"x":2},3]', success=False),
+            b'{\n  "x": 2\n}\n',
+        )
+
+    def test_whitespace_at_object_and_array_delimiters(self):
+        query = ".[] | {x}"
+        for gap in (b"", b" ", b"\t", b"\r", b"\n", b" \t\r\n"):
+            with self.subTest(gap=gap):
+                data = gap.join([b"[{", b'"x"', b":1", b',"y":2', b"}", b",{}", b"]"])
+                self.assertEqual(
+                    self.invoke("-c", query, data=data), b'{"x":1}\n{"x":null}\n'
+                )
+        for bad in (b'{"x"\x0b:1}', b'{"x":1\0}', b'{"x":1}\x1f', b'{"x":1'):
+            with self.subTest(bad=bad):
+                self.assertEqual(
+                    self.invoke("-c", query, data=b"[" + bad + b"]", success=False),
+                    b"",
+                )
+
     def test_colliding_names_and_integer_boundaries(self):
         data = b'{"abcde":1,"axcye":2}'
         self.assertEqual(self.invoke(".axcye", data=data), b"2\n")
