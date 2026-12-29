@@ -33,6 +33,11 @@ nibble of each byte is constant across the group. In that case the two
 low nibbles form one radix digit in byte order. A short suffix or a change
 in either high nibble selects the ordinary single-byte partition.
 
+Each lexical partition stores the digit in the row's spare key field while
+counting. The scatter pass uses that digit without revisiting the record's
+bytes. Numeric partitions keep the full key and extract the current digit
+from it in both passes.
+
 Once the counts cover the group, the remaining buckets are empty. The
 sort copies a finished group back only if it ends in the spare table.
 It partitions lexical groups from 24 records and numeric groups from 48.

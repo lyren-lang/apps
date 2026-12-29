@@ -113,6 +113,22 @@ class SortTests(unittest.TestCase):
         self.check_output(data, lines(sorted(rows)))
         self.check_output(data, lines(sorted(set(rows), reverse=True)), "-ru")
 
+    def test_nested_partitions_replace_stored_digits(self):
+        rows = [
+            bytes((a, b, c)) + tail
+            for a in (0, 65, 255)
+            for b in range(96, 112)
+            for c in (0, 11, 128, 255)
+            for tail in (b"", b"q", b"q") * 20
+        ]
+        rows += [bytes((65, b)) for b in range(96, 112)] + [b"", b"A"] * 30
+        random.Random(9157).shuffle(rows)
+        data = lines(rows)
+        self.check_output(data, lines(sorted(rows)))
+        self.check_output(data, lines(sorted(rows, reverse=True)), "-r")
+        self.check_output(data, lines(sorted(set(rows))), "-u")
+        self.check_output(data, lines(sorted(set(rows), reverse=True)), "-ru")
+
     def test_word_boundaries(self):
         for n in range(12):
             prefix = b"\x8a" * n

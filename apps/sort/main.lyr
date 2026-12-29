@@ -304,8 +304,11 @@ let emit :
     | err _ -> problem "lsort: output error"
     | ok _  -> success
 
+let digit : u32 -> u32 -> u32 -> u32 :=
+  | flags depth key when flags & 1 = 1 -> (key >> ((24 - depth * 8) & 31)) & 255
+  | _ _ key -> key
+
 let bucket : bytes -> u32 -> u32 -> row -> u32 / fail bounds :=
-  | _ flags depth item when flags & 1 = 1 -> (item.key >> ((24 - depth * 8) & 31)) & 255
   | data flags depth item when flags & 8 = 8 -> (
     let at := item.start + depth;
     1 + (((u32 data[at] & 15) << 4) | (u32 data[at + 1] & 15))
@@ -314,8 +317,7 @@ let bucket : bytes -> u32 -> u32 -> row -> u32 / fail bounds :=
     1 + u32 data[item.start + depth]
   | _ _ _ _ -> 0
 
-// When both high nibbles are constant, both low nibbles fit in
-// one radix digit without changing byte order.
+// With fixed high nibbles, one radix digit preserves the order of two bytes.
 let pairs :
   bytes -> u32 -> u32 -> u32 -> u32 -> ref (vec row) -> bool / fail bounds, diverge :=
   | data depth mask i hi rows when i < hi -> (
@@ -329,11 +331,18 @@ let pairs :
   )
   | _ _ _ _ _ _ -> true
 
+// Only numeric sorting needs the original key after a partition.
 let tally :
-  bytes -> u32 -> u32 -> u32 -> u32 -> ref (vec row) -> mut (array u32 257) ->
+  bytes -> u32 -> u32 -> u32 -> u32 -> mut (vec row) -> mut (array u32 257) ->
     () / fail bounds, state, diverge :=
   | data flags depth i hi rows bins when i < hi -> (
-    let k := bucket data flags depth rows[i];
+    let k := match flags & 1 with
+      | 0 -> (
+        let code := bucket data flags depth rows[i];
+        rows[i].key := code;
+        code
+      )
+      | _ -> digit flags depth rows[i].key;
     bins[k] := bins[k] + 1;
     tally data flags depth (i + 1) hi rows bins
   )
@@ -348,40 +357,34 @@ let prefix : u32 -> u32 -> u32 -> mut (array u32 257) -> u32 / state, diverge :=
   | i _ _ _ -> i
 
 let scatter :
-  bytes -> u32 -> u32 -> u32 -> u32 -> ref (vec row) -> mut (vec row) ->
-    mut (array u32 257) -> () / fail bounds, state, diverge :=
-  | data flags depth i hi rows spare bins when i < hi -> (
+  u32 -> u32 -> u32 -> u32 -> ref (vec row) -> mut (vec row) -> mut (array u32 257) ->
+    () / fail bounds, state, diverge :=
+  | flags depth i hi rows spare bins when i < hi -> (
     let item := rows[i];
-    let k    := bucket data flags depth item;
+    let k    := digit flags depth item.key;
     let at   := bins[k];
     spare[at] := item;
     bins[k] := at + 1;
-    scatter data flags depth (i + 1) hi rows spare bins
+    scatter flags depth (i + 1) hi rows spare bins
   )
-  | _ _ _ _ _ _ _ _ -> ()
-
-let restore :
-  u32 -> u32 -> ref (vec row) -> mut (vec row) -> () / fail bounds, state, diverge :=
-  | i hi src dest when i < hi -> (
-    dest[i] := src[i];
-    restore (i + 1) hi src dest
-  )
-  | _ _ _ _ -> ()
+  | _ _ _ _ _ _ _ -> ()
 
 let finish :
   bool -> u32 -> u32 -> ref (vec row) -> mut (vec row) ->
     () / fail bounds, state, diverge :=
-  | true lo hi rows spare -> restore lo hi rows spare
-  | _ _ _ _ _             -> ()
+  | true i hi src dest when i < hi -> (
+    dest[i] := src[i];
+    finish true (i + 1) hi src dest
+  )
+  | _ _ _ _ _ -> ()
 
 let radix :
   bytes -> u32 -> u32 -> u32 -> u32 -> bool -> mut (vec row) -> mut (vec row) ->
     () / fail bounds, state, diverge :=
   | data flags lo hi depth flipped rows spare
-    when (hi - lo < 48 ∧ decide_bool (flags & 1 = 1))
-      ∨ hi - lo < 24
+    when hi - lo < 24
       ∨ 63 < depth
-      ∨ (decide_bool (flags & 1 = 1) ∧ decide_bool (depth = 4)) -> (
+      ∨ (decide_bool (flags & 1 = 1) ∧ (hi - lo < 48 ∨ decide_bool (depth = 4))) -> (
         merge_sort data flags depth lo hi rows spare;
         finish flipped lo hi rows spare
       )
@@ -391,19 +394,17 @@ let radix :
       | 0 -> common data first.start depth (first.stop - first.start) (lo + 1) hi rows
       | _ -> depth;
     let at   := first.start + next_depth;
-    let pair := match flags & 1 with
+    let mode := match flags & 1 with
       | 0 when 48 ≤ hi - lo ∧ at + 1 < first.stop -> (
         let mask := ((u32 data[at] << 8) | u32 data[at + 1]) & 0xf0f0;
-        pairs data next_depth mask (lo + 1) hi rows
+        match pairs data next_depth mask (lo + 1) hi rows with
+          | true  -> (flags | 8)
+          | false -> flags
       )
-      | _                                         -> false;
-    let mode := match pair with
-      | true  -> (flags | 8)
-      | false -> flags;
+      | _                                         -> flags;
     let bins := mut (stack.array u32 257);
     tally data mode next_depth lo hi rows bins;
-    let k := bucket data mode next_depth first;
-    match bins[k] with
+    match bins[digit flags next_depth rows[lo].key] with
       | n when n = hi - lo -> (
         match flags & 1 with
           // One lexical bucket after the common prefix means every row ended.
@@ -412,7 +413,7 @@ let radix :
       )
       | _ -> (
         let limit := prefix 0 lo hi bins;
-        scatter data mode next_depth lo hi rows spare bins;
+        scatter flags next_depth lo hi rows spare bins;
         let last := next_depth + (mode >> 3);
         groups data flags last 0 lo limit (¬flipped) bins spare rows
       )
@@ -468,8 +469,7 @@ let insertion :
   bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> mut (vec row) ->
     () / fail bounds, state, diverge :=
   | data flags depth lo i hi rows when i < hi -> (
-    let item := rows[i];
-    insert data flags depth lo i item rows;
+    insert data flags depth lo i rows[i] rows;
     insertion data flags depth lo (i + 1) hi rows
   )
   | _ _ _ _ _ _ _ -> ()
@@ -500,7 +500,7 @@ let merge_sort :
       | false -> ()
       | true  -> (
         merge data flags depth lo mid mid hi lo rows spare;
-        restore lo hi spare rows
+        finish true lo hi spare rows
       )
   )
   | _ _ _ _ _ _ _ -> ()
