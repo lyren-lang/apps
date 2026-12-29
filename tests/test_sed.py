@@ -176,6 +176,28 @@ class SedTests(unittest.TestCase):
             args = ["-e", "s/ab/x/", "-e", "2,3s/x/yz/", "-e", "/yz/p", path]
             self.check_output(args, b"", prefix + b"x\nyz\nyz\nyz\nyz\nx")
 
+    def test_hoisted_trailing_delete_and_non_disjoint_controls(self):
+        args = [
+            "-E",
+            "-e",
+            r"s/svc-([0-9]+)/S\1/",
+            "-e",
+            "1,2s/INFO/OK/",
+            "-e",
+            "/DEBUG/d",
+        ]
+        data = b"INFO svc-01\nDEBUG svc-02 INFO\nINFO svc-03\nWARN svc-04"
+        expected = b"OK S01\nINFO S03\nWARN S04"
+        self.check_output(args, data, expected)
+        # Earlier edits that can create or remove the delete literal must not hoist.
+        self.check_output(
+            ["-e", "s/X/DEBUG/", "-e", "/DEBUG/d"], b"X\nkeep\n", b"keep\n"
+        )
+        self.check_output(
+            ["-e", "s/DE//", "-e", "/DEBUG/d"], b"DEBUG\nDEDEBUG\n", b"BUG\n"
+        )
+        self.check_output(["-e", "s/D/X/", "-e", "/DEBUG/d"], b"DEBUG\n", b"XEBUG\n")
+
     def test_invalid_input(self):
         cases = [
             ([], "no script specified"),

@@ -364,50 +364,148 @@ let emit : bytes -> bool -> mut output -> () / alloc, fail oom, state :=
       )
   )
 
+let no_more : ref (vec command) -> u32 -> u32 -> u32 -> bool / diverge :=
+  | cmds i stop n when i < stop ∧ i < vec.len cmds -> (
+    match cmds[i].first with
+      | f when 0 < f ∧ (n < f ∨ cmds[i].last < n) -> no_more cmds (i + 1) stop n
+      | _                                         -> false
+  )
+  | _ _ _ _ -> true
+
 // Keep reading the same slice until a substitution changes the line.
 // A non-zero result resumes at the next command using the new buffer.
 let scan :
-  ref (vec command) -> u32 -> u32 -> bool -> bool -> bytes -> mut (vec u8) ->
+  ref (vec command) -> u32 -> u32 -> u32 -> bool -> bool -> bytes -> mut (vec u8) ->
     mut output -> u32 / alloc, fail oom, state, diverge :=
-  | cmds i n quiet lf line dst out when i < vec.len cmds -> (
+  | cmds i stop n quiet lf line dst out when i < stop ∧ i < vec.len cmds -> (
     match selected cmds[i] n line with
-      | false -> scan cmds (i + 1) n quiet lf line dst out
+      | false -> scan cmds (i + 1) stop n quiet lf line dst out
       | true  -> match cmds[i].op with
         | 100 -> 0
         | 112 -> (
           emit line lf out;
-          scan cmds (i + 1) n quiet lf line dst out
+          scan cmds (i + 1) stop n quiet lf line dst out
         )
         | _   -> (
-          vec.truncate 0 dst;
-          match replace cmds[i] line (
-            str.bytes (string.view cmds[i].needle.prefix)
-          ) 0 0 dst with
-            | true  -> i + 1
-            | false -> scan cmds (i + 1) n quiet lf line dst out
+          let direct := (¬quiet) ∧ lf ∧ (¬out.pending) ∧ no_more cmds (i + 1) stop n;
+          match direct with
+            | true  -> (
+              let mark := vec.len out.data;
+              match replace cmds[i] line (
+                str.bytes (string.view cmds[i].needle.prefix)
+              ) 0 0 out.data with
+                | true  -> (
+                  push 10 out.data;
+                  0
+                )
+                | false -> (
+                  vec.truncate mark out.data;
+                  emit line true out;
+                  0
+                )
+            )
+            | false -> (
+              vec.truncate 0 dst;
+              match replace cmds[i] line (
+                str.bytes (string.view cmds[i].needle.prefix)
+              ) 0 0 dst with
+                | true  -> i + 1
+                | false -> scan cmds (i + 1) stop n quiet lf line dst out
+            )
         )
   )
-  | _ _ _ false lf line _ out -> (
+  | _ _ _ _ false lf line _ out -> (
     emit line lf out;
     0
   )
-  | _ _ _ true _ _ _ _ -> 0
+  | _ _ _ _ true _ _ _ _ -> 0
 
 let edit :
-  ref (vec command) -> u32 -> u32 -> bool -> bool -> mut (vec u8) -> mut (vec u8) ->
-    mut output -> () / alloc, fail oom, state, diverge :=
-  | cmds i n quiet lf current spare out ->
-    match scan cmds i n quiet lf (vec.view current) spare out with
+  ref (vec command) -> u32 -> u32 -> u32 -> bool -> bool -> mut (vec u8) ->
+    mut (vec u8) -> mut output -> () / alloc, fail oom, state, diverge :=
+  | cmds i stop n quiet lf current spare out ->
+    match scan cmds i stop n quiet lf (vec.view current) spare out with
       | 0    -> ()
-      | next -> edit cmds next n quiet lf spare current out
+      | next -> edit cmds next stop n quiet lf spare current out
 
 let buffers := (
   line   : vec u8,
   spare  : vec u8,
   out    : output,
   bulk   : bool,
+  hoist  : bool,
   number : u32
 )
+
+let has_byte : bytes -> u32 -> u8 -> bool :=
+  | b i c when i < slice.len b -> (
+    match b[i] with
+      | x when x = c -> true
+      | _            -> has_byte b (i + 1) c
+  )
+  | _ _ _ -> false
+
+let disjoint : bytes -> bytes -> u32 -> bool :=
+  | a b i when i < slice.len b -> (
+    match has_byte a 0 b[i] with
+      | true  -> false
+      | false -> disjoint a b (i + 1)
+  )
+  | _ _ _ -> true
+
+let range_ok : bytes -> u8 -> u8 -> u32 -> bool :=
+  | a lo hi i when i < slice.len a -> (
+    match a[i] with
+      | c when lo ≤ c ∧ c ≤ hi -> false
+      | _                      -> range_ok a lo hi (i + 1)
+  )
+  | _ _ _ _ -> true
+
+let rhs_ok : bytes -> bytes -> u32 -> bool -> bool / diverge :=
+  | a rhs i seen when i < slice.len rhs -> (
+    match rhs[i] with
+      | 92 -> (
+        match octet rhs (i + 1) with
+          | 49 -> rhs_ok a rhs (i + 2) seen
+          | c  -> match has_byte a 0 c with
+            | true  -> false
+            | false -> rhs_ok a rhs (i + 2) true
+      )
+      | 38 -> rhs_ok a rhs (i + 1) seen
+      | c  -> match has_byte a 0 c with
+        | true  -> false
+        | false -> rhs_ok a rhs (i + 1) true
+  )
+  | _ _ _ seen -> seen
+
+let all_preserve : ref (vec command) -> u32 -> u32 -> bytes -> bool / diverge :=
+  | cmds i stop addr when i < stop ∧ i < vec.len cmds -> (
+    match cmds[i].op with
+      | 115 -> (
+        let pfx := str.bytes (string.view cmds[i].needle.prefix);
+        let rhs := str.bytes (string.view cmds[i].replacement);
+        match disjoint addr pfx 0 ∧ (
+          ¬cmds[i].needle.capture
+            ∨ range_ok addr cmds[i].needle.low cmds[i].needle.high 0
+        ) ∧ rhs_ok addr rhs 0 false with
+          | true  -> all_preserve cmds (i + 1) stop addr
+          | false -> false
+      )
+      | _   -> false
+  )
+  | _ _ _ _ -> true
+
+let can_hoist : ref (vec command) -> bool -> bool / diverge :=
+  | cmds false when 1 < vec.len cmds -> (
+    let last := vec.len cmds - 1;
+    match cmds[last].op with
+      | 100 when cmds[last].first = 0 -> (
+        let addr := str.bytes (string.view cmds[last].address);
+        within_line addr ∧ all_preserve cmds 0 last addr
+      )
+      | _                             -> false
+  )
+  | _ _ -> false
 
 let chunk :
   bytes -> u32 -> ref (vec command) -> bool -> mut buffers ->
@@ -418,14 +516,28 @@ let chunk :
     match end with
       | k when k < slice.len data -> (
         let _ := match vec.len buf.line with
+          | 0 when buf.hoist ∧ 1 < vec.len cmds -> (
+            let stop := vec.len cmds - 1;
+            let addr := str.bytes (string.view cmds[stop].address);
+            match seek line 0 addr < slice.len line with
+              | true  -> ()
+              | false -> (
+                match scan cmds 0 stop buf.number false true line buf.spare buf.out with
+                  | 0    -> ()
+                  | next ->
+                    edit cmds next stop buf.number false true buf.spare buf.line buf.out
+              )
+          )
           | 0 -> (
-            match scan cmds 0 buf.number quiet true line buf.spare buf.out with
+            let stop := vec.len cmds;
+            match scan cmds 0 stop buf.number quiet true line buf.spare buf.out with
               | 0    -> ()
-              | next -> edit cmds next buf.number quiet true buf.spare buf.line buf.out
+              | next ->
+                edit cmds next stop buf.number quiet true buf.spare buf.line buf.out
           )
           | _ -> (
             put line buf.line;
-            edit cmds 0 buf.number quiet true buf.line buf.spare buf.out
+            edit cmds 0 (vec.len cmds) buf.number quiet true buf.line buf.spare buf.out
           );
         buf.number := buf.number + 1;
         vec.truncate 0 buf.line;
@@ -540,7 +652,8 @@ let read_chunks :
     | ok 0 -> (
       let _ := match vec.len buf.line with
         | 0 -> ()
-        | _ -> edit cmds 0 buf.number quiet false buf.line buf.spare buf.out;
+        | _ ->
+          edit cmds 0 (vec.len cmds) buf.number quiet false buf.line buf.spare buf.out;
       flush buf.out
     )
     | ok _ -> (
@@ -565,6 +678,7 @@ let stream :
         bulk  := match vec.len cmds with
           | n when 0 < vec.len cmds ∧ (n = 1) -> independent cmds[0] quiet
           | _                                 -> false,
+        hoist  := can_hoist cmds quiet,
         number := 1
       )
     );
