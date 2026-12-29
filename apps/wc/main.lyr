@@ -207,15 +207,21 @@ let line_hits : u64 -> u64 :=
   | x -> nonzero (x ^ 0x0a0a0a0a0a0a0a0a) ^ ones
 
 let newlines : u32 -> u32 -> bytes -> u32 :=
-  | left n data when 15 < left ∧ 15 < slice.len data -> (
+  | left n data when 31 < left ∧ 31 < slice.len data -> (
     let a := line_hits (
       pair data[0] data[1] data[2] data[3] data[4] data[5] data[6] data[7]
     );
     let b := line_hits (
       pair data[8] data[9] data[10] data[11] data[12] data[13] data[14] data[15]
     );
-    let hits := a + b;
-    newlines (left - 16) (n + total_bits hits) data[16..slice.len data]
+    let c := line_hits (
+      pair data[16] data[17] data[18] data[19] data[20] data[21] data[22] data[23]
+    );
+    let d := line_hits (
+      pair data[24] data[25] data[26] data[27] data[28] data[29] data[30] data[31]
+    );
+    let hits := (a + b) + (c + d);
+    newlines (left - 32) (n + total_bits hits) data[32..slice.len data]
   )
   | _ n data -> tail_lines 0 n data
 
@@ -244,15 +250,23 @@ let starts : u64 -> u64 -> u64 :=
   | now first -> now & (((now << 8) | first) ^ ones)
 
 let word_count : u32 -> u32 -> u64 -> bytes -> (u32, bool) :=
-  | left n first data when 15 < left ∧ 15 < slice.len data -> (
+  | left n first data when 31 < left ∧ 31 < slice.len data -> (
     let a := solid (
       pair data[0] data[1] data[2] data[3] data[4] data[5] data[6] data[7]
     );
     let b := solid (
       pair data[8] data[9] data[10] data[11] data[12] data[13] data[14] data[15]
     );
-    let hits := starts a first + starts b (a >> 56);
-    word_count (left - 16) (n + total_bits hits) (b >> 56) data[16..slice.len data]
+    let c := solid (
+      pair data[16] data[17] data[18] data[19] data[20] data[21] data[22] data[23]
+    );
+    let d := solid (
+      pair data[24] data[25] data[26] data[27] data[28] data[29] data[30] data[31]
+    );
+    let hits := (
+      (starts a first + starts b (a >> 56)) + (starts c (b >> 56) + starts d (c >> 56))
+    );
+    word_count (left - 32) (n + total_bits hits) (d >> 56) data[32..slice.len data]
   )
   | _ n first data -> tail_words 0 n (decide_bool (first = 1)) data
 

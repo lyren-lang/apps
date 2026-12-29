@@ -71,8 +71,8 @@ class Counts(unittest.TestCase):
                 )
 
     def test_packed_groups_and_short_tails(self):
-        for n in range(33):
-            data = (b"\n" * 16 + b"\x00\xff\x89\x8a\x8b\x8c\x8d\xa0a b\tc\rd\n")[:n]
+        for n in range(65):
+            data = (b"\n" * 32 + 2 * b"\x00\xff\x89\x8a\x8b\x8c\x8d\xa0a b\tc\rd\n")[:n]
             with self.subTest(size=n):
                 self.assertEqual(
                     self.run_wc(data=data),
@@ -80,9 +80,9 @@ class Counts(unittest.TestCase):
                 )
 
     def test_word_transitions_across_groups_and_reads(self):
-        for n in (8, 16, 65536):
+        for n in (8, 16, 24, 32, 64, 65536):
             for boundary in (b"ab", b"a ", b"\tb", b"\n\n"):
-                data = b"x" * (n - 1) + boundary + b"z" * 16
+                data = b"x" * (n - 1) + boundary + b"z" * 32
                 with self.subTest(offset=n, boundary=boundary):
                     self.assertEqual(
                         self.run_wc("-lw", data=data),
