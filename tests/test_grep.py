@@ -113,12 +113,28 @@ class GrepTests(unittest.TestCase):
                         )
 
     def test_skip_at_each_byte_position(self):
-        for offset in range(8):
+        for offset in range(16):
             with self.subTest(offset=offset):
                 line = b"." * offset + b"a\x60a\x60az!\n"
                 data = line + b"none\naz\n"
                 self.assertEqual(self.search("az", data=data), line + b"az\n")
-                self.search("-c", "Q", data=b"x" * offset + b"\xff\n12345678", status=2)
+                invalid = b"x" * offset + b"\xff\n" + b"." * 16 + b"Q\n"
+                self.assertEqual(self.search("-c", "Q", data=invalid, status=2), b"")
+
+    def test_first_match_before_invalid_utf8_in_the_next_word(self):
+        for line in (b"ok\n", b".ok\n"):
+            with self.subTest(line=line):
+                data = line.ljust(8, b".") + b"\xff\n......ok\n"
+                self.assertEqual(self.search("ok", data=data, status=2), line)
+                self.assertEqual(self.search("-c", "ok", data=data, status=2), b"")
+
+    def test_repeated_prefixes_before_a_multibyte_character(self):
+        miss = b"a" * 64 + "燕\n".encode()
+        hit = b"a" * 31 + "bab燕\n".encode()
+        data = miss + hit + b"aba"
+        self.assertEqual(self.search("-F", "ab", data=data), hit + b"aba\n")
+        self.assertEqual(self.search("-c", "a[b]", data=data), b"2\n")
+        self.assertEqual(self.search("ab", data=b"aa\xffab\n", status=2), b"")
 
     def test_match_before_next_read(self):
         with subprocess.Popen(
