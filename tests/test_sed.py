@@ -110,6 +110,16 @@ class SedTests(unittest.TestCase):
                     + last.replace(b"ab", b"Z"),
                 )
 
+    def test_last_lf_before_a_match(self):
+        for pos in range(16):
+            with self.subTest(pos=pos):
+                other = b"one\ntwo\n\n"
+                # LF followed by VT can mark two consecutive bytes in a word.
+                line = b"\x0b" + b"\xff" * pos + b"hit hit\n"
+                data = other + line + b"x\n" + b"." * 65536 + line
+                self.check_output(["-n", "/hit/p"], data, line + b"." * 65536 + line)
+                self.check_output(["/hit/d"], data, other + b"x\n")
+
     def test_repeated_prefixes_and_adjacent_hits(self):
         miss = b"a" * 64 + b"\n"
         hit = b"a" * 31 + b"bab\n"

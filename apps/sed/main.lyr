@@ -93,12 +93,8 @@ let locate : u32 -> bytes -> u32 -> u64 -> u32 :=
   | _ data i pattern -> i + short data 0 (u8 (pattern & 255))
 
 let short : bytes -> u32 -> u8 -> u32 :=
-  | data i mark when i < slice.len data -> (
-    match data[i] with
-      | c when c = mark -> i
-      | _               -> short data (i + 1) mark
-  )
-  | data _ _ -> slice.len data
+  | data i mark when i < slice.len data ∧ ¬(data[i] = mark) -> short data (i + 1) mark
+  | _ i _ -> i
 
 let decimal : bytes -> u32 -> u32 -> (u32, u32) / diverge :=
   | data i n -> match octet data i with
@@ -264,11 +260,8 @@ let push : u8 -> mut (vec u8) -> () / alloc, fail oom, state :=
     | err _ -> fail (oom ())
 
 let same_at : bytes -> u32 -> bytes -> u32 -> bool :=
-  | data i key j when j < slice.len key ∧ i < slice.len data -> (
-    match data[i] with
-      | c when c = key[j] -> same_at data (i + 1) key (j + 1)
-      | _                 -> false
-  )
+  | data i key j when j < slice.len key ∧ i < slice.len data ∧ (data[i] = key[j]) ->
+    same_at data (i + 1) key (j + 1)
   | _ _ key j -> decide_bool (j = slice.len key)
 
 let seek : bytes -> u32 -> bytes -> u32 / diverge :=
@@ -444,12 +437,20 @@ let chunk :
   | _ _ _ _ _ -> ()
 
 let line_start : bytes -> u32 -> u32 :=
-  | data i when 0 < i ∧ i ≤ slice.len data -> (
-    match data[i - 1] with
-      | 10 -> i
-      | _  -> line_start data (i - 1)
+  | data i when 7 < i ∧ i ≤ slice.len data -> (
+    let a := half data[i - 8] data[i - 7] data[i - 6] data[i - 5];
+    let b := half data[i - 4] data[i - 3] data[i - 2] data[i - 1];
+    // A borrow can mark the byte after LF. Check the last hit directly.
+    match marked 0x0a0a0a0a0a0a0a0a a b with
+      | 0 -> line_start data (i - 8)
+      | _ -> previous data i
   )
-  | _ _ -> 0
+  | data i -> previous data i
+
+let previous : bytes -> u32 -> u32 :=
+  | data i when 0 < i ∧ i ≤ slice.len data ∧ ¬(data[i - 1] = 10) ->
+    previous data (i - 1)
+  | _ i -> i
 
 // Once a line matches, its remaining occurrences must not select it again.
 let filter_lines :
