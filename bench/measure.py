@@ -31,11 +31,11 @@ def output_key(output, sort):
     return {"bytes": size, "sha256": checksum.hexdigest()}
 
 
-def execute(case, root, exe, role):
+def execute(case, root, exe, role, *, timed=True):
     argv = [exe, *case.argv(role)]
     env = {**ENV, "HOME": str(root.parent), "PATH": os.environ["PATH"]}
     with tempfile.TemporaryFile(dir=root.parent) as output:
-        start = time.perf_counter_ns()
+        start = time.perf_counter_ns() if timed else None
         proc = subprocess.run(
             argv,
             cwd=root,
@@ -46,7 +46,7 @@ def execute(case, root, exe, role):
             timeout=180,
             check=False,
         )
-        elapsed = time.perf_counter_ns() - start
+        elapsed = time.perf_counter_ns() - start if timed else None
         if proc.returncode != case.status or proc.stderr:
             raise RuntimeError(
                 f"{role} {case.name} exited {proc.returncode}, expected {case.status}: "
@@ -59,6 +59,15 @@ def summary(samples):
     middle = statistics.median(samples)
     mad = statistics.median(abs(x - middle) for x in samples)
     return {"samples_ns": samples, "median_ns": middle, "mad_ns": mad}
+
+
+def round_order(binaries, index):
+    order = list(binaries)
+    shift = (index // 2) % len(order)
+    order = order[shift:] + order[:shift]
+    if index % 2:
+        order.reverse()
+    return order
 
 
 def measure(case, root, binaries, expected, runs, warmups):
@@ -76,7 +85,7 @@ def measure(case, root, binaries, expected, runs, warmups):
         "timings": {},
     }
     for role, exe in binaries.items():
-        _, key = execute(case, root, exe, role)
+        _, key = execute(case, root, exe, role, timed=False)
         if key != expected:
             raise ValueError(f"{case.name} {role} returned {key}, expected {expected}")
 
@@ -84,11 +93,7 @@ def measure(case, root, binaries, expected, runs, warmups):
         return row
     samples = {key: [] for key in binaries}
     for i in range(-warmups, runs):
-        order = list(binaries)
-        shift = (i // 2) % len(order)
-        order = order[shift:] + order[:shift]
-        if i % 2:
-            order.reverse()
+        order = round_order(binaries, i)
         if i >= 0:
             row["rounds"].append(order)
         for role in order:

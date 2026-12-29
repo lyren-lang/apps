@@ -9,13 +9,19 @@ from pathlib import Path
 from build import PROJECT, TOOLCHAIN
 from cases import CASES
 from corpus import MANIFEST
-from measure import ENV, summary
+from measure import ENV, round_order, summary
 
 HOSTS = {"linux-x86_64": ("Linux", "x86_64"), "darwin-arm64": ("Darwin", "arm64")}
 COLOURS = {"lyren": "#0369a1", "blood": "#be3a50", "rival": "#6b7280"}
 
 
-def validate(data, platform, revision, candidate=None):
+def validate(data, platform, revision, candidate=None, baseline=None):
+    if baseline is not None and (
+        candidate is not None or not re.fullmatch("[0-9a-f]{40}", baseline)
+    ):
+        raise ValueError(
+            "Expected one full apps baseline without a compiler comparison"
+        )
     host = data["host"]
     nodes = json.loads((PROJECT / "flake.lock").read_text())["nodes"]
     expected = json.loads((PROJECT / "bench" / "expected.json").read_text())
@@ -25,6 +31,7 @@ def validate(data, platform, revision, candidate=None):
         data["format"] != 1
         or data["revision"] != revision
         or data["candidate"] != candidate
+        or data.get("baseline") != baseline
         or data["corpus"] != MANIFEST
         or data["env"] != ENV
         or any(data.get(k) != value for k, value in TOOLCHAIN.items())
@@ -54,6 +61,14 @@ def validate(data, platform, revision, candidate=None):
         }
         if candidate:
             roles["candidate"] = "l" + case.tool
+        if baseline:
+            roles["baseline"] = "l" + case.tool
+            order = ("lyren", "baseline", "blood", "rival")
+            if any(
+                values != round_order(order, i)
+                for i, values in enumerate(row["rounds"])
+            ):
+                raise ValueError(f"Incorrect baseline rotation for {case.name}")
         commands = {k: [v, *case.argv(k)] for k, v in roles.items()}
         if row["commands"] != commands:
             raise ValueError(f"Commands differ for {case.name}")
@@ -108,6 +123,9 @@ def table(data):
     if data["candidate"]:
         fields += ["Candidate", "Lyren / candidate"]
         yield f" · Candidate `{data['candidate'][:12]}`"
+    if data.get("baseline"):
+        fields += ["Previous apps", "Previous / current"]
+        yield f" · Previous apps `{data['baseline'][:12]}`"
     yield ""
     yield " | ".join(fields)
     yield " | ".join(["---", *(["---:"] * (len(fields) - 1))])
@@ -126,6 +144,13 @@ def table(data):
                 [
                     time_cell(timings["candidate"]),
                     f"{ms(timings['lyren']) / ms(timings['candidate']):.2f}×",
+                ]
+            )
+        if data.get("baseline"):
+            cells.extend(
+                [
+                    time_cell(timings["baseline"]),
+                    f"{ms(timings['baseline']) / ms(timings['lyren']):.2f}×",
                 ]
             )
         yield " | ".join(cells)
@@ -207,13 +232,14 @@ def main():
     parser.add_argument("--platform", required=True, choices=HOSTS)
     parser.add_argument("--revision", required=True)
     parser.add_argument("--candidate")
+    parser.add_argument("--baseline")
     parser.add_argument("--publish", type=Path)
     args = parser.parse_args()
     data = json.loads(args.report.read_text())
-    validate(data, args.platform, args.revision, args.candidate)
+    validate(data, args.platform, args.revision, args.candidate, args.baseline)
     if args.publish:
-        if args.candidate:
-            parser.error("candidate results cannot update the published benchmarks")
+        if args.candidate or args.baseline:
+            parser.error("comparison results cannot update the published benchmarks")
         args.publish.mkdir(exist_ok=True, parents=True)
         for suffix, lines in [("md", table(data)), ("svg", svg(data))]:
             (args.publish / f"{args.platform}.{suffix}").write_text(

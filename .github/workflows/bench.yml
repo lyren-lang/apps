@@ -15,6 +15,10 @@ on:
         type: number
         default: 6
         required: true
+      baseline:
+        description: Optional 40-digit lyren-apps commit to compare with this branch
+        type: string
+        required: false
       candidate:
         description: Optional full 64-digit Lyren commit to compare against the pin
         type: string
@@ -58,16 +62,21 @@ jobs:
       BENCHMARK_RUNNER: ${{ matrix[matrix.size] }}
       PLATFORM: ${{ matrix.platform }}
       CANDIDATE: ${{ inputs.candidate }}
+      BASELINE: ${{ inputs.baseline }}
       RUNS: ${{ inputs.runs || '6' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: ${{ inputs.baseline && '0' || '1' }}
       - name: Check workload parameters
         shell: bash
         run: |
-          [[ $RUNS =~ ^([6-9]|[1-5][0-9]|60)$ ]]
-          [[ -z $CANDIDATE || $CANDIDATE =~ ^[0-9a-f]{64}$ ]]
+          # Bash 3.2 on macOS can continue after a failed [[ ... ]] under errexit.
+          [[ $RUNS =~ ^([6-9]|[1-5][0-9]|60)$ ]] || exit 1
+          [[ -z $CANDIDATE || $CANDIDATE =~ ^[0-9a-f]{64}$ ]] || exit 1
+          [[ -z $BASELINE || $BASELINE =~ ^[0-9a-f]{40}$ ]] || exit 1
+          [[ -z $CANDIDATE || -z $BASELINE ]] || exit 1
       - uses: nixbuild/nix-quick-install-action@e0ea8f6061c766e5c1d927cea8be769a1c5108a9 # v36
       - name: Build the pinned toolchains
         run: nix build --no-link --print-out-paths .#bench
@@ -84,6 +93,10 @@ jobs:
           if [[ -n $CANDIDATE ]]; then
             compare=(--compare-lyr "$RUNNER_TEMP/candidate/bin/lyr" --compare-revision "$CANDIDATE")
             summary=(--candidate "$CANDIDATE")
+          fi
+          if [[ -n $BASELINE ]]; then
+            compare=(--baseline "$BASELINE")
+            summary=(--baseline "$BASELINE")
           fi
           report="$RUNNER_TEMP/$PLATFORM.json"
           nix run .#bench -- --output "$report" --runs "$RUNS" "${compare[@]}"
@@ -111,6 +124,7 @@ jobs:
       - name: Compare the same workloads across runner sizes
         env:
           CANDIDATE: ${{ inputs.candidate }}
+          BASELINE: ${{ inputs.baseline }}
           GH_TOKEN: ${{ github.token }}
         run: |
           gh run download "$GITHUB_RUN_ID" --pattern 'cli-*' --dir "$RUNNER_TEMP/paired"
@@ -118,7 +132,7 @@ jobs:
 
   publish:
     needs: [check, benchmark]
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && !inputs.candidate && !inputs.compare_runners
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && !inputs.candidate && !inputs.baseline && !inputs.compare_runners
     # A slow run of an older revision must not replace a pending publication.
     concurrency: publish-benchmarks-${{ github.sha }}
     runs-on: blacksmith-4vcpu-ubuntu-2404

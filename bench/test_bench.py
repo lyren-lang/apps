@@ -7,12 +7,14 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import chdir, redirect_stderr
 from pathlib import Path
 from unittest.mock import patch
 from xml.etree import ElementTree
 
-from build import PROJECT, TOOLCHAIN, inventory
+from build import PROJECT, TOOLCHAIN, baseline_sources, inventory
 from cases import CASES
+from cli import arguments
 from compare_runners import pair
 from corpus import MANIFEST
 from measure import ENV, execute, measure, output_key, summary
@@ -25,12 +27,13 @@ def fingerprint(data, sorted_lines=True):
     return output_key(output, sorted_lines)
 
 
-def bins(case):
-    return {
-        "lyren": Path("l" + case.tool),
-        "blood": Path(case.blood_name),
-        "rival": Path(case.rival),
-    }
+def bins(case, baseline=None):
+    result = {"lyren": Path("l" + case.tool)}
+    if baseline:
+        result["baseline"] = Path("old") / result["lyren"]
+    result["blood"] = Path(case.blood_name)
+    result["rival"] = Path(case.rival)
+    return result
 
 
 class Comparison(unittest.TestCase):
@@ -58,6 +61,23 @@ class Comparison(unittest.TestCase):
                     self.assertRaises(RuntimeError),
                 ):
                     execute(case, Path(d) / "inputs", "diff", "rival")
+
+    def test_verification_checks_every_role_without_timing(self):
+        case = CASES[0]
+        binaries = bins(case, "a" * 40)
+        empty = fingerprint(b"", sorted_lines=False)
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch(
+                "measure.subprocess.run",
+                return_value=subprocess.CompletedProcess([], 0, stderr=b""),
+            ) as run,
+            patch("measure.time.perf_counter_ns", side_effect=AssertionError),
+        ):
+            row = measure(case, Path(tmp) / "inputs", binaries, empty, 0, 0)
+        self.assertEqual(run.call_count, len(binaries))
+        self.assertEqual(row["rounds"], [])
+        self.assertEqual(row["timings"], {})
 
     def test_repeated_run_must_match(self):
         good = (10, {"bytes": 1})
@@ -102,20 +122,22 @@ class Comparison(unittest.TestCase):
             self.assertEqual(position.count("blood"), 2)
 
 
-def fixture():
+def fixture(baseline=None):
     nodes = json.loads((PROJECT / "flake.lock").read_text())["nodes"]
     expected = json.loads((PROJECT / "bench" / "expected.json").read_text())
     rows = []
     executables = {}
     for case in CASES:
+        binaries = bins(case, baseline)
         with patch("measure.execute", return_value=(100, expected[case.name])):
-            rows.append(measure(case, None, bins(case), expected[case.name], 6, 1))
-        for role, exe in bins(case).items():
+            rows.append(measure(case, None, binaries, expected[case.name], 6, 1))
+        for role, exe in binaries.items():
             executables[f"{role}/{exe.name}"] = {"bytes": 100, "sha256": "a" * 64}
     return {
         "format": 1,
         "revision": "b" * 40,
         "candidate": None,
+        **({"baseline": baseline} if baseline else {}),
         "created": "2026-01-01T00:00:00Z",
         "host": {"system": "Linux", "machine": "x86_64", "cpu": "A & B"},
         "lyren": nodes["lyren"]["locked"]["url"].split("/")[-1].removesuffix(".tar.gz"),
@@ -128,6 +150,138 @@ def fixture():
         "cases": rows,
         "executables": executables,
     }
+
+
+class AppComparison(unittest.TestCase):
+    def test_uses_the_requested_commit_and_only_regular_sources(self):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            chdir(tmp),
+            patch.dict(
+                os.environ,
+                {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"},
+            ),
+        ):
+
+            def git(*args):
+                return subprocess.check_output(["git", *args], text=True).strip()
+
+            git("init", "-b", "main")
+            git("config", "user.name", "Test")
+            git("config", "user.email", "test@example.org")
+            source = Path("apps/wc/main.lyr")
+            source.parent.mkdir(parents=True)
+            source.write_text("earlier")
+            helper = source.with_name("extra.lyr")
+            helper.write_text("helper")
+            Path("apps/wc/test.py").write_text("outside the comparison")
+            git("add", "apps/wc/main.lyr", "apps/wc/extra.lyr", "apps/wc/test.py")
+            git("commit", "-m", "Earlier apps")
+            earlier = git("rev-parse", "HEAD")
+            source.write_text("current")
+            helper.unlink()
+            helper.symlink_to("main.lyr")
+            git("add", "apps/wc/main.lyr", "apps/wc/extra.lyr")
+            git("commit", "-m", "Linked app")
+            root = baseline_sources(Path("base"), earlier)
+            self.assertEqual((root / source).read_text(), "earlier")
+            self.assertEqual((root / helper).read_text(), "helper")
+            self.assertFalse((root / "apps/wc/test.py").exists())
+            self.assertEqual(source.read_text(), "current")
+            with self.assertRaises(ValueError):
+                baseline_sources(Path("symlink"), git("rev-parse", "HEAD"))
+            with self.assertRaises(ValueError):
+                baseline_sources(Path("tree"), git("rev-parse", "HEAD^{tree}"))
+
+    def test_only_one_variable_changes(self):
+        baseline = "a" * 40
+        for args in (
+            ["build", "--baseline", baseline],
+            ["bench", "--baseline", "main"],
+            ["bench", "--baseline", "a" * 64],
+            [
+                "bench",
+                "--baseline",
+                baseline,
+                "--compare-lyr",
+                "lyr",
+                "--compare-revision",
+                "a" * 64,
+            ],
+        ):
+            with (
+                self.subTest(args=args),
+                patch.object(sys, "argv", ["cli", *args]),
+                redirect_stderr(io.StringIO()),
+                self.assertRaises(SystemExit) as caught,
+            ):
+                arguments()
+            self.assertEqual(caught.exception.code, 2)
+        with patch.object(sys, "argv", ["cli", "verify", "--baseline", baseline]):
+            options = arguments()
+        self.assertEqual(options.baseline, baseline)
+        self.assertEqual(options.runs, 0)
+
+    def test_baseline_requires_identical_commands_and_complete_rotation(self):
+        baseline = "a" * 40
+        report = fixture(baseline)
+        validate(report, "linux-x86_64", report["revision"], baseline=baseline)
+        with self.assertRaises(ValueError):
+            validate(report, "linux-x86_64", report["revision"])
+        row = report["cases"][0]
+        row["timings"]["baseline"] = summary([200] * report["runs"])
+        self.assertIn("Previous / current", "\n".join(table(report)))
+        self.assertIn("2.00×", "\n".join(table(report)))
+        for change in (
+            lambda r: r.update(baseline="c" * 40),
+            lambda r: r["cases"][0]["commands"]["baseline"].append("other"),
+            lambda r: r["cases"][0]["rounds"][0].reverse(),
+            lambda r: r["cases"][0]["timings"].pop("baseline"),
+            lambda r: r["executables"]["baseline/lawk"].update(sha256="invalid"),
+        ):
+            report = fixture(baseline)
+            change(report)
+            with self.assertRaises(ValueError):
+                validate(report, "linux-x86_64", report["revision"], baseline=baseline)
+
+    def test_paired_runs_cannot_publish(self):
+        baseline = "a" * 40
+        report = fixture(baseline)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data = root / "input.json"
+            data.write_text(json.dumps(report))
+            dest = root / "published"
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    "-B",
+                    PROJECT / "bench/render.py",
+                    data,
+                    "--platform",
+                    "linux-x86_64",
+                    "--revision",
+                    report["revision"],
+                    "--baseline",
+                    baseline,
+                    "--publish",
+                    dest,
+                ],
+                capture_output=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 2)
+            self.assertIn(b"cannot update", proc.stderr)
+            self.assertFalse(dest.exists())
+
+    def test_eight_rounds_balance_all_four_positions(self):
+        case = CASES[0]
+        binaries = bins(case, "a" * 40)
+        with patch("measure.execute", return_value=(10, "ok")):
+            result = measure(case, None, binaries, "ok", 8, 1)
+        for position in zip(*result["rounds"], strict=True):
+            for role in binaries:
+                self.assertEqual(position.count(role), 2)
 
 
 class Runners(unittest.TestCase):
@@ -148,6 +302,22 @@ class Runners(unittest.TestCase):
         self.assertEqual(self.summary().count("+0.0%"), len(CASES))
         self.small["executables"][f"lyren/l{CASES[0].tool}"]["sha256"] = "f" * 64
         self.assertIn("different", self.summary())
+
+    def test_both_sizes_require_the_same_app_baseline(self):
+        previous = "a" * 40
+        big, small = fixture(previous), fixture(previous)
+        for report, origin in ((big, self.big), (small, self.small)):
+            report.update(host=origin["host"], clang=origin["clang"])
+
+        def render():
+            return "\n".join(
+                pair(big, small, "linux-x86_64", big["revision"], baseline=previous)
+            )
+
+        self.assertEqual(render().count("| baseline |"), len(CASES))
+        small["baseline"] = "f" * 40
+        with self.assertRaises(ValueError):
+            render()
 
     def test_refuses_different_inputs_or_machines(self):
         for change in ({"clang": "other"}, {"revision": "f" * 40}, {"corpus": {}}):

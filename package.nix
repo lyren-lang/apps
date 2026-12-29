@@ -108,6 +108,7 @@ let
       set -eu
       unset SDKROOT DEVELOPER_DIR
       export PATH=${toolchain}
+      export LYREN_APPS_GIT=${pkgs.gitMinimal}/bin/git
       export LYREN_APPS_REV=${lib.escapeShellArg revision}
       export LYREN_APPS_RIVALS=${rivals}
       export BLOOD_SOURCE=${blood-src}

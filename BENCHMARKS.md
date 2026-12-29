@@ -11,9 +11,26 @@ gh workflow run bench.yml --repo ubugeeei-prod/lyren-apps --ref "$branch"
 gh run list --repo ubugeeei-prod/lyren-apps --workflow bench.yml --branch "$branch"
 ```
 
-Add `-f candidate=FULL_64_DIGIT_COMMIT` to time a second Lyren compiler beside the pinned one.
-For the two-size comparison, add `-f compare_runners=true`. Both options can be used
-together. Candidate, pull request, non-main branch and size comparison runs leave
+To compare an app change on one machine, specify the full commit of the earlier
+apps in this repository. Use 24 runs for three complete rotations through the
+four implementations. Each runner builds both app revisions with the pinned
+compiler and checks both against the current tests and expected outputs. Only
+Lyren source files come from the earlier commit. All tests, build flags, Blood
+sources and workload definitions come from the selected branch.
+
+```sh
+gh workflow run bench.yml --repo ubugeeei-prod/lyren-apps --ref "$branch" \
+  -f baseline=FULL_40_DIGIT_APPS_COMMIT -f runs=24
+```
+
+A **Previous / current** ratio above one means the branch took less time.
+Use the CPU model, runner and spread reported for that job. Each runner has
+its own comparison. Different jobs may run on different processors.
+
+Use `-f candidate=FULL_64_DIGIT_COMMIT` for a compiler comparison instead.
+Choose one of `baseline` and `candidate` per run.
+Either comparison can include both runner sizes with `-f compare_runners=true`.
+App, compiler, pull request, non-main branch and size comparison runs leave
 the published measurements untouched. Normal runs of the pinned tools on `main`
 publish only after verification succeeds.
 

@@ -12,7 +12,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import corpus
-from build import PROJECT, TOOLCHAIN, blood_bins, lyren_bins, tests
+from build import PROJECT, TOOLCHAIN, baseline_sources, blood_bins, lyren_bins, tests
 from cases import CASES, TOOLS
 from measure import ENV, measure
 
@@ -41,6 +41,7 @@ def provenance(options):
         "revision": os.environ["LYREN_APPS_REV"],
         "lyren": lyren,
         "candidate": options.compare_revision,
+        "baseline": options.baseline,
         "blood_apps": blood,
         **TOOLCHAIN,
         "clang": version(["clang", "--version"]),
@@ -110,6 +111,9 @@ def arguments():
     parser.add_argument(
         "--compare-revision", help="full compiler revision for --compare-lyr"
     )
+    parser.add_argument(
+        "--baseline", help="full lyren-apps commit to build with the pinned compiler"
+    )
     options = parser.parse_intermixed_args()
     if set(options.tools) - set(TOOLS):
         parser.error("commands must be drawn from " + ", ".join(TOOLS))
@@ -124,6 +128,14 @@ def arguments():
         or not re.fullmatch("[0-9a-f]{64}", options.compare_revision)
     ):
         parser.error("comparison needs verify or bench and a 64-digit Lyren revision")
+    if options.baseline is not None and (
+        options.mode == "build"
+        or options.compare_lyr
+        or not re.fullmatch("[0-9a-f]{40}", options.baseline)
+    ):
+        parser.error(
+            "an apps baseline needs verify or bench, a full commit and no compiler comparison"
+        )
     return options
 
 
@@ -144,6 +156,11 @@ def main():
         if options.compare_lyr:
             groups["candidate"] = lyren_bins(
                 work / "candidate", options.compare_lyr.resolve(strict=True), tools
+            )
+        if options.baseline:
+            project = baseline_sources(work / "previous", options.baseline)
+            groups["baseline"] = lyren_bins(
+                work / "baseline", os.environ["LYR"], tools, project
             )
         for group in groups.values():
             tests(group, tools)

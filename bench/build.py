@@ -80,14 +80,44 @@ def blood_bins(work, cases):
     return bins
 
 
-def lyren_bins(work, compiler, tools):
+def baseline_sources(work, revision):
+    """Read just the regular Lyren sources from an immutable apps commit."""
+    git = [os.environ.get("LYREN_APPS_GIT", "git"), "--no-replace-objects"]
+    if subprocess.check_output([*git, "cat-file", "-t", revision]) != b"commit\n":
+        raise ValueError("The apps baseline must be a commit")
+    entries = subprocess.check_output(
+        [*git, "ls-tree", "--full-tree", "-rz", revision, "--", "apps/"]
+    )
+    for entry in entries.split(b"\0"):
+        if not entry:
+            continue
+        meta, name = entry.split(b"\t", 1)
+        mode, _, blob = meta.split()
+        path = Path(os.fsdecode(name))
+        if (
+            path.parts[0] != "apps"
+            or ".." in path.parts
+            or mode not in (b"100644", b"100755")
+        ):
+            raise ValueError(f"Expected an ordinary app file: {path}")
+        if path.suffix == ".lyr":
+            output = work / path
+            output.parent.mkdir(parents=True, exist_ok=True)
+            with output.open("xb") as source:
+                subprocess.run(
+                    [*git, "cat-file", "blob", blob], stdout=source, check=True
+                )
+    return work
+
+
+def lyren_bins(work, compiler, tools, project=PROJECT):
     # The compiler discovers the project and creates its cache relative to the workspace.
     work.mkdir()
     bins = work / "bin"
     bins.mkdir()
     for tool in tools:
         folder = Path("apps") / tool
-        shutil.copytree(PROJECT / folder, work / folder)
+        shutil.copytree(project / folder, work / folder)
         source = folder / "main.lyr"
         subprocess.run([compiler, "fmt", "--check", source], cwd=work, check=True)
         subprocess.run(
