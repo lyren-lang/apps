@@ -49,6 +49,8 @@ def provenance(options):
             "machine": platform.machine(),
             "release": platform.release(),
             "cpu": cpu(),
+            "logical_cpus": os.cpu_count(),
+            "runner": os.environ.get("BENCHMARK_RUNNER"),
         },
         "env": ENV,
         "runs": options.runs,

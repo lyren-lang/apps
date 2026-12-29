@@ -88,9 +88,15 @@ def time_cell(stats):
     return f"{ms(stats):.3f} ± {stats['mad_ns'] / 1e6:.3f}"
 
 
+def processor(host):
+    if host.get("runner"):
+        return f"{host['cpu']} · {host['runner']} · {host['logical_cpus']} visible CPUs"
+    return host["cpu"]
+
+
 def table(data):
     host = data["host"]
-    yield f"## {host['system']} {host['machine']} · {host['cpu']}"
+    yield f"## {host['system']} {host['machine']} · {processor(host)}"
     yield ""
     yield (
         f"{data['runs']} timed runs after {data['warmups']} warm-up(s). "

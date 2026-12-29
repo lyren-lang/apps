@@ -39,6 +39,7 @@
           inherit (verify)
             compiler
             blood
+            blacksmith
             build
             bench
             check

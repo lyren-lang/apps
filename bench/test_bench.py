@@ -13,6 +13,7 @@ from xml.etree import ElementTree
 
 from build import PROJECT, TOOLCHAIN, inventory
 from cases import CASES
+from compare_runners import pair
 from corpus import MANIFEST
 from measure import ENV, execute, measure, output_key, summary
 from render import svg, table, validate
@@ -127,6 +128,34 @@ def fixture():
         "cases": rows,
         "executables": executables,
     }
+
+
+class Runners(unittest.TestCase):
+    def setUp(self):
+        self.big, self.small = fixture(), fixture()
+        for report, size in ((self.big, 32), (self.small, 8)):
+            report["clang"] = "clang"
+            report["host"].update(
+                runner=f"blacksmith-{size}vcpu-ubuntu-2404", logical_cpus=size
+            )
+
+    def summary(self):
+        return "\n".join(
+            pair(self.big, self.small, "linux-x86_64", self.big["revision"])
+        )
+
+    def test_matches_and_labels_changed_binaries(self):
+        self.assertEqual(self.summary().count("+0.0%"), len(CASES))
+        self.small["executables"][f"lyren/l{CASES[0].tool}"]["sha256"] = "f" * 64
+        self.assertIn("different", self.summary())
+
+    def test_refuses_different_inputs_or_machines(self):
+        for change in ({"clang": "other"}, {"revision": "f" * 40}, {"corpus": {}}):
+            with patch.dict(self.small, change), self.assertRaises(ValueError):
+                self.summary()
+        self.small["host"] = self.big["host"]
+        with self.assertRaises(ValueError):
+            self.summary()
 
 
 class Publication(unittest.TestCase):

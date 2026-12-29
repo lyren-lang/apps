@@ -1,6 +1,6 @@
 # lyren-apps
 
-[![CLI benchmarks](https://github.com/x-ryoppippi/lyren-apps/actions/workflows/bench.yml/badge.svg)](https://github.com/x-ryoppippi/lyren-apps/actions/workflows/bench.yml)
+[![CLI benchmarks](https://github.com/ubugeeei-prod/lyren-apps/actions/workflows/bench.yml/badge.svg)](https://github.com/ubugeeei-prod/lyren-apps/actions/workflows/bench.yml)
 
 Ten native [Lyren](https://github.com/ubugeeei-prod/lyren) commands run 27 single-worker workloads from the [Blood CLI suite](vendor/blood/apps/bdev/bench/cli/cases.blood). Each command runs on files or standard input. The benchmark checks the output of every process before accepting its time.
 
@@ -31,25 +31,27 @@ Omit the command names to build the full set. The binaries have an `l` prefix to
 
 ## Latest verified benchmarks
 
-[**Explore the interactive results**](https://x-ryoppippi.github.io/lyren-apps/) to switch platforms, filter commands and inspect the exact arguments, sample variation and raw measurements. The [language suites](https://ryoppippi.github.io/blood-benchmarks/) cover kernels and library workloads.
+[**Explore the interactive results**](https://ubugeeei-prod.github.io/lyren-apps/) to switch platforms, filter commands and inspect the exact arguments, sample variation and raw measurements. The [language suites](https://ubugeeei-prod.github.io/blood-benchmarks/) cover kernels and library workloads.
 
-The [`benchmarks` branch](https://github.com/x-ryoppippi/lyren-apps/tree/benchmarks) holds the latest successful run and its history. CI publishes both platforms together. While a new run is pending or if it fails, the previous results stay visible. Each report names the source commit it measured.
+The [`benchmarks` branch](https://github.com/ubugeeei-prod/lyren-apps/tree/benchmarks) holds the latest successful run and its history. CI publishes both platforms together. While a new run is pending or if it fails, the previous results stay visible. Each report names the source commit it measured.
 
 Each row uses its own scale. **Shorter bars mean lower median wall time.** Compare implementations on the same row and runner. The two machines have different CPUs and filesystems. Shared runners add noise, particularly for short processes. The tables include the median absolute deviation (MAD). Each JSON file includes the commands, binary digests, input manifest, output checks, running order and individual samples.
 
 ### Linux · x86-64
 
-[Table](https://github.com/x-ryoppippi/lyren-apps/blob/benchmarks/linux-x86_64.md) · [Samples](https://raw.githubusercontent.com/x-ryoppippi/lyren-apps/benchmarks/linux-x86_64.json)
+[Table](https://github.com/ubugeeei-prod/lyren-apps/blob/benchmarks/linux-x86_64.md) · [Samples](https://raw.githubusercontent.com/ubugeeei-prod/lyren-apps/benchmarks/linux-x86_64.json)
 
-![Linux CLI benchmark medians](https://raw.githubusercontent.com/x-ryoppippi/lyren-apps/benchmarks/linux-x86_64.svg)
+![Linux CLI benchmark medians](https://raw.githubusercontent.com/ubugeeei-prod/lyren-apps/benchmarks/linux-x86_64.svg)
 
 ### macOS · Apple silicon
 
-[Table](https://github.com/x-ryoppippi/lyren-apps/blob/benchmarks/darwin-arm64.md) · [Samples](https://raw.githubusercontent.com/x-ryoppippi/lyren-apps/benchmarks/darwin-arm64.json)
+[Table](https://github.com/ubugeeei-prod/lyren-apps/blob/benchmarks/darwin-arm64.md) · [Samples](https://raw.githubusercontent.com/ubugeeei-prod/lyren-apps/benchmarks/darwin-arm64.json)
 
-![macOS CLI benchmark medians](https://raw.githubusercontent.com/x-ryoppippi/lyren-apps/benchmarks/darwin-arm64.svg)
+![macOS CLI benchmark medians](https://raw.githubusercontent.com/ubugeeei-prod/lyren-apps/benchmarks/darwin-arm64.svg)
 
 ## Reproduce a comparison
+
+Use [Blacksmith CI](BENCHMARKS.md) to time a branch, compare runner sizes or check the repository's pull request settings. For output checks and independent reproduction, use the same Nix commands as the runners.
 
 ```sh
 nix run .#check
@@ -64,7 +66,7 @@ The [Nix lock](flake.lock) pins the Lyren and Blood sources. The Lyren revision 
 
 With an existing nixpkgs package set, use `apps = pkgs.callPackage ./package.nix { };` directly. It builds `lyren-apps-verify` and exposes `apps.build`, `apps.bench`, `apps.check`, `apps.render`, `apps.compiler` and `apps.blood`. This uses the same locked sources without requiring flakes. Pass `revision` for a known checkout. Unlabelled local runs use `dirty` and cannot be published.
 
-Use [Run workflow](https://github.com/x-ryoppippi/lyren-apps/actions/workflows/bench.yml) to rerun both systems. Supply a full 64-digit `ubugeeei-prod/lyren` commit in **candidate** to build a second Lyren compiler and time it alongside the pinned one. Locally, pass `--compare-lyr /path/to/lyr --compare-revision REVISION` to `bench`. Both compilers must pass the same tests. Candidate and pull request results stay in the job summaries and downloadable artifacts. Only a successful run of both systems and the checks on the current `main` revision can update the charts.
+Use [Run workflow](https://github.com/ubugeeei-prod/lyren-apps/actions/workflows/bench.yml) to rerun both systems. Supply a full 64-digit `ubugeeei-prod/lyren` commit in **candidate** to build a second Lyren compiler and time it alongside the pinned one. Locally, pass `--compare-lyr /path/to/lyr --compare-revision REVISION` to `bench`. Both compilers must pass the same tests. Candidate and pull request results stay in the job summaries and downloadable artifacts. Only a successful run of both systems and the checks on the current `main` revision can update the charts.
 
 ### What the clock includes
 

@@ -6,6 +6,10 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
+      compare_runners:
+        description: Compare two runner sizes per OS without publishing
+        type: boolean
+        default: false
       runs:
         description: Timed runs per command (6–60)
         type: number
@@ -25,7 +29,7 @@ concurrency:
 
 jobs:
   check:
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -35,18 +39,23 @@ jobs:
       - run: nix run .#check
 
   benchmark:
-    name: Measure ${{ matrix.platform }}
+    name: Measure ${{ matrix.platform }} (${{ matrix.size }})
     strategy:
       fail-fast: false
       matrix:
+        size: ${{ fromJSON(inputs.compare_runners && '["standard", "compact"]' || '["standard"]') }}
+        platform: [linux-x86_64, darwin-arm64]
         include:
-          - os: ubuntu-24.04
-            platform: linux-x86_64
-          - os: macos-15
-            platform: darwin-arm64
-    runs-on: ${{ matrix.os }}
+          - platform: linux-x86_64
+            standard: blacksmith-32vcpu-ubuntu-2404
+            compact: blacksmith-8vcpu-ubuntu-2404
+          - platform: darwin-arm64
+            standard: blacksmith-12vcpu-macos-15
+            compact: blacksmith-6vcpu-macos-15
+    runs-on: ${{ matrix[matrix.size] }}
     timeout-minutes: 90
     env:
+      BENCHMARK_RUNNER: ${{ matrix[matrix.size] }}
       PLATFORM: ${{ matrix.platform }}
       CANDIDATE: ${{ inputs.candidate }}
       RUNS: ${{ inputs.runs || '6' }}
@@ -82,17 +91,37 @@ jobs:
             "${summary[@]}" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: cli-${{ matrix.platform }}
+          name: cli-${{ matrix.platform }}${{ matrix.size == 'compact' && '-compact' || '' }}
           path: ${{ runner.temp }}/${{ matrix.platform }}.json
           if-no-files-found: error
           overwrite: true
 
+  compare:
+    needs: benchmark
+    if: inputs.compare_runners
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compare the same workloads across runner sizes
+        env:
+          CANDIDATE: ${{ inputs.candidate }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" --pattern 'cli-*' --dir "$RUNNER_TEMP/paired"
+          python3 -B bench/compare_runners.py "$RUNNER_TEMP/paired" >> "$GITHUB_STEP_SUMMARY"
+
   publish:
     needs: [check, benchmark]
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && !inputs.candidate
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && !inputs.candidate && !inputs.compare_runners
     # A slow run of an older revision must not replace a pending publication.
     concurrency: publish-benchmarks-${{ github.sha }}
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 10
     permissions:
       actions: read

@@ -9,7 +9,7 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
-REPO = "https://github.com/x-ryoppippi/lyren-apps"
+REPO = "https://github.com/ubugeeei-prod/lyren-apps"
 SECTION = "apps"
 TITLE = "CLI benchmarks"
 INTRO = "Native Lyren commands against Blood and established tools, on the same files with the same expected output."
@@ -25,7 +25,7 @@ def measurements(root, rev):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bench"))
     import shlex
 
-    from render import validate
+    from render import processor, validate
 
     reports = {}
     source = None
@@ -62,8 +62,8 @@ def measurements(root, rev):
                     "name": case["name"],
                     "scope": "Single worker",
                     "values": values,
-                    "raw": f"https://raw.githubusercontent.com/x-ryoppippi/lyren-apps/{rev}/{path.name}",
-                    "cpu": report["host"]["cpu"],
+                    "raw": f"https://raw.githubusercontent.com/ubugeeei-prod/lyren-apps/{rev}/{path.name}",
+                    "cpu": processor(report["host"]),
                     "runs": report["runs"],
                     "warmups": report["warmups"],
                     "note": f"Verified output: {size:,} bytes, {order}. Expected exit status {case['status']}.",

@@ -24,9 +24,14 @@ let
     root = ./.;
     fileset = lib.fileset.unions [
       ./README.md
+      ./BENCHMARKS.md
       ./flake.lock
       ./flake.nix
       ./package.nix
+      ./nix/blacksmith.nix
+      ./.github/actionlint.yaml
+      ./.github/repository.json
+      (files ./scripts [ "py" ])
       ./vendor/blood
       (files ./.github/workflows [ "yml" ])
       (files ./apps [
@@ -118,6 +123,7 @@ in
 (command "verify").overrideAttrs (previous: {
   passthru = (previous.passthru or { }) // {
     inherit compiler blood;
+    blacksmith = pkgs.callPackage ./nix/blacksmith.nix { };
     build = command "build";
     bench = command "bench";
     check = pkgs.writeShellScriptBin "lyren-apps-check" ''
@@ -130,11 +136,12 @@ in
         ]
       }
       cd ${sources}
-      ${pkgs.ruff}/bin/ruff check --no-cache bench tests pages
-      ${pkgs.ruff}/bin/ruff format --no-cache --check bench tests pages
-      ${pkgs.nixfmt}/bin/nixfmt --check flake.nix package.nix
-      ${pkgs.typos}/bin/typos README.md flake.nix package.nix .github/workflows apps bench tests pages
-      ${pkgs.actionlint}/bin/actionlint .github/workflows/*.yml
+      ${pkgs.ruff}/bin/ruff check --no-cache bench tests pages scripts
+      ${pkgs.ruff}/bin/ruff format --no-cache --check bench tests pages scripts
+      ${pkgs.nixfmt}/bin/nixfmt --check flake.nix package.nix nix/blacksmith.nix
+      ${pkgs.typos}/bin/typos README.md BENCHMARKS.md flake.nix package.nix nix .github apps bench tests pages scripts
+      ${pkgs.actionlint}/bin/actionlint -config-file .github/actionlint.yaml .github/workflows/*.yml
+      ${pkgs.python3}/bin/python3 -B -E -s scripts/test_repository.py
       exec ${pkgs.python3}/bin/python3 -B -E -s bench/test_bench.py
     '';
     render = pkgs.writeShellScriptBin "lyren-apps-render" ''
