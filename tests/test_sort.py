@@ -56,6 +56,18 @@ class SortTests(unittest.TestCase):
         rows = [b"a" * i for i in range(180, 0, -1)]
         self.check_output(lines(rows), lines(sorted(rows)))
 
+    def test_sparse_groups_after_a_common_prefix(self):
+        for width in (0, 3, 4, 63, 64, 129):
+            with self.subTest(width=width):
+                prefix = b"p" * width
+                rows = [prefix + b"\xffz", prefix + b"\xffa", prefix] * 24
+                rows.extend([prefix + b"\x00", prefix + b"\x00\xff"] * 24)
+                rows.extend([prefix + b"\x01"] * 24)
+                self.check_output(lines(rows), lines(sorted(rows)))
+                self.check_output(
+                    lines(rows), lines(sorted(set(rows), reverse=True)), "-ru"
+                )
+
     def test_mixed_partition_depths(self):
         rows = [b"", b"z", b"z\0", b"z\xff"]
         for depth in (1, 2, 3, 4, 7, 64, 129):
