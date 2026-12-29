@@ -1,13 +1,23 @@
 let env.core.(
-  bool.(bool, false, true),
+  array.(slice, vec),
+  bool.(bool, decide_bool, false, true),
   effect.(attempt, diverge, fail, state),
   failure.(oom),
   mem.(alloc, arena, mut, ref),
-  num.(u32),
+  num.(u32, u64),
+  option.(none, option, some),
   result.(err, ok, result),
-  text.(str, string),
+  text.(bytes, str, string),
 )
-let env.std.(fs, host, list.(cons, list, nil), num.u32, text, text.diff, vec)
+
+let env.std.(
+  fs, hash, hash_set,
+  hash_set.(hash_set),
+  host, list, text.builder,
+  text.builder.(builder),
+  list.(cons, list, nil),
+  num.u32, text, text.diff, vec,
+)
 
 let usage :
   string :=
@@ -38,6 +48,177 @@ let read :
   )
   | path -> fs.read_to_string path
 
+let identity : ref u64 -> u64 :=
+  | value -> u64 value
+
+let same : ref u64 -> ref u64 -> bool :=
+  | a b -> decide_bool (u64 a = u64 b)
+
+let scan : bytes -> u32 -> u64 -> (u32, u64) :=
+  | data i h when i < slice.len data -> (
+    let next := hash.byte data[i] h;
+    match data[i] with
+      | 10 -> (i + 1, next)
+      | _  -> scan data (i + 1) next
+  )
+  | _ i h -> (i, h)
+
+let index :
+  bytes -> u32 -> mut (vec u32) -> mut (hash_set u64) ->
+    () / alloc, fail oom, state, diverge :=
+  | data i starts seen -> (
+    match vec.push i starts with
+      | err _ -> fail (oom ())
+      | ok _  -> ();
+    match i < slice.len data with
+      | false -> ()
+      | true  -> (
+        let (end, h) := scan data i hash.start;
+        hash_set.insert identity same h seen;
+        index data end starts seen
+      )
+  )
+
+let line : str -> slice u32 -> u32 -> str :=
+  | source offsets i when i < slice.len offsets ∧ 1 < slice.len offsets - i -> (
+    match str.slice offsets[i] offsets[i + 1] source with
+      | ok part -> part
+      | err _   -> ""
+  )
+  | _ _ _ -> ""
+
+let skip : str -> slice u32 -> u32 -> ref (hash_set u64) -> u32 / diverge :=
+  | source offsets i other when i < slice.len offsets - 1 -> (
+    let h := hash.text (line source offsets i) hash.start;
+    match hash_set.contains identity same h other with
+      | false -> skip source offsets (i + 1) other
+      | true  -> i
+  )
+  | _ _ i _ -> i
+
+let edit := (
+  a : u32,
+  b : u32,
+  x : u32,
+  y : u32
+)
+
+// A missing hash proves absence. If all remaining lines pair in order, every
+// shortest script must keep every pair, even when the lines repeat.
+let align :
+  str -> str -> slice u32 -> slice u32 -> ref (hash_set u64) -> ref (hash_set u64) ->
+    u32 -> u32 -> list edit -> option (list edit) / alloc, fail oom, diverge :=
+  | old new xs ys first second a b edits
+    when a < slice.len xs - 1
+      ∧ b < slice.len ys - 1
+      ∧ text.equal (line old xs a) (line new ys b) ->
+        align old new xs ys first second (a + 1) (b + 1) edits
+  | _ _ xs ys _ _ a b edits when (a = slice.len xs - 1) ∧ (b = slice.len ys - 1) ->
+    some (list.reverse edits)
+  | old new xs ys first second a b edits -> (
+    let x := skip old xs a second;
+    let y := skip new ys b first;
+    match decide_bool ((a = x) ∧ (b = y)) with
+      | true  -> none
+      | false ->
+        align old new xs ys first second x y (
+          cons (edit (a := a, b := b, x := x, y := y), edits)
+        )
+  )
+
+let emit :
+  str -> str -> slice u32 -> u32 -> u32 -> mut builder ->
+    () / alloc, fail oom, state, diverge :=
+  | sign source offsets i end page when i < end -> (
+    let row := line source offsets i;
+    builder.add sign page;
+    builder.add row  page;
+    match text.ends "\n" row with
+      | true  -> ()
+      | false -> builder.add "\n\\ No newline at end of file\n" page;
+    emit sign source offsets (i + 1) end page
+  )
+  | _ _ _ _ _ _ -> ()
+
+let extent : u32 -> u32 -> mut builder -> () / alloc, fail oom, state :=
+  | start end page when start = end -> (
+    builder.add_u64 (u64 start) page;
+    builder.add ",0" page
+  )
+  | start end page -> (
+    builder.add_u64 (u64 start + 1) page;
+    match end - start with
+      | 1 -> ()
+      | n -> (
+        builder.add "," page;
+        builder.add_u64 (u64 n) page
+      )
+  )
+
+let minimum : u32 -> u32 -> u32 :=
+  | a b when a < b -> a
+  | _ b            -> b
+
+let group :
+  u32 -> edit -> list edit -> list edit ->
+    (edit, list edit, list edit) / alloc, fail oom :=
+  | context last (cons (next, rest)) inside
+    when next.a - last.x ≤ context ∨ next.a - last.x - context ≤ context ->
+      group context next rest (cons (next, inside))
+  | _ last rest inside -> (last, list.reverse inside, rest)
+
+let body :
+  str -> str -> slice u32 -> slice u32 -> u32 -> u32 -> list edit -> mut builder ->
+    () / alloc, fail oom, state, diverge :=
+  | old new xs ys i end (cons (e, rest)) page -> (
+    emit " " old xs i e.a page;
+    emit "-" old xs e.a e.x page;
+    emit "+" new ys e.b e.y page;
+    body old new xs ys e.x end rest page
+  )
+  | old _ xs _ i end nil page -> emit " " old xs i end page
+
+let render :
+  u32 -> str -> str -> slice u32 -> slice u32 -> list edit -> mut builder ->
+    () / alloc, fail oom, state, diverge :=
+  | n old new xs ys (cons (e, rest)) page -> (
+    let (last, edits, more) := group n e rest (cons (e, nil));
+    let lead := minimum n e.a;
+    let tail := minimum n (slice.len xs - 1 - last.x);
+    builder.add "@@ -" page;
+    extent (e.a - lead) (last.x + tail) page;
+    builder.add " +" page;
+    extent (e.b - lead) (last.y + tail) page;
+    builder.add " @@\n" page;
+    body old new xs ys (e.a - lead) (last.x + tail) edits page;
+    render n old new xs ys more page
+  )
+  | _ _ _ _ _ nil _ -> ()
+
+let patch :
+  u32 -> (str, str) -> (str, str) -> string / alloc, fail oom, state, diverge :=
+  | n (a, old) (b, new) -> (
+    let room   := arena 4294967295;
+    let xs     := mut (vec.empty_in room ());
+    let ys     := mut (vec.empty_in room ());
+    let first  := mut (hash_set.empty_in room);
+    let second := mut (hash_set.empty_in room);
+    index (str.bytes old) 0 xs first;
+    index (str.bytes new) 0 ys second;
+    match align old new (vec.view xs) (vec.view ys) first second 0 0 nil with
+      | none -> diff.unified n (a, old) (b, new)
+      | some edits -> (
+        let page := mut (builder.empty_in room);
+        builder.add "--- "   page;
+        builder.add a        page;
+        builder.add "\n+++ " page;
+        builder.add b        page;
+        builder.add "\n"     page;
+        render n old new (vec.view xs) (vec.view ys) edits page;
+        builder.text page
+      )
+  )
+
 let compare :
   u32 -> bool -> ref string -> ref string -> ref string -> ref string ->
     host.exit / alloc, fail oom, io, fs.read, state, diverge :=
@@ -56,7 +237,7 @@ let compare :
           | ok _ when brief -> write "Files ${old} and ${new} differ\n" (host.failure 1)
           | ok after ->
             write (
-              diff.unified context (
+              patch context (
                 string.view old,
                 string.view before
               ) (string.view new, string.view after)

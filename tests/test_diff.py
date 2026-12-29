@@ -62,6 +62,31 @@ class DiffTests(unittest.TestCase):
         for args in [("a", "a"), ("-q", "a", "-"), ("-", "-")]:
             self.assertEqual(self.invoke(*args, data=b"a\nb\nc\nd\ne\n", status=0), b"")
 
+    def test_ambiguous_repeated_lines(self):
+        (self.root / "a").write_bytes(b"a\nb\na\n")
+        (self.root / "b").write_bytes(b"b\na\nb\n")
+        self.assertEqual(
+            self.invoke("a", "b"),
+            b"--- a\n+++ b\n@@ -1,3 +1,3 @@\n+b\n a\n b\n-a\n",
+        )
+
+    def test_touching_context_and_large_count(self):
+        (self.root / "a").write_bytes(b"a\nx\ny\nb\nz\n")
+        (self.root / "b").write_bytes(b"A\nx\ny\nB\nz\n")
+        for count in ("1", "4294967295"):
+            self.assertEqual(
+                self.invoke("-U", count, "a", "b"),
+                b"--- a\n+++ b\n@@ -1,5 +1,5 @@\n-a\n+A\n x\n y\n-b\n+B\n z\n",
+            )
+
+    def test_empty_input_and_line_endings(self):
+        (self.root / "a").write_bytes(b"")
+        self.assertEqual(
+            self.invoke("a", "-", data=b"\r\n\nlast"),
+            b"--- a\n+++ -\n@@ -0,0 +1,3 @@\n+\r\n+\n+last\n\\ No newline at end of file\n",
+        )
+        self.invoke("a", "-", data=b"ok\n\xff", status=2)
+
     def test_usage(self):
         self.assertIn(b"Usage: ldiff", self.invoke("--help", status=0))
         for args in [
