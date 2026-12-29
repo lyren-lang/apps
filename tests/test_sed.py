@@ -198,6 +198,27 @@ class SedTests(unittest.TestCase):
         )
         self.check_output(["-e", "s/D/X/", "-e", "/DEBUG/d"], b"DEBUG\n", b"XEBUG\n")
 
+    def test_bulk_simd_chunk_boundaries_and_plain_rhs(self):
+        # Place matches across 16-, 32-, and 64-byte SIMD boundaries inside complete lines.
+        lines = []
+        for pad in (0, 1, 14, 15, 16, 17, 30, 31, 32, 33, 62, 63, 64, 65, 95, 96):
+            lines.append(b"x" * pad + b"ERROR tail\n")
+            lines.append(b"y" * pad + b"ERRxOR miss\n")
+            lines.append(b"z" * pad + b"E" + b"a" * 15 + b"ERROR_END\n")
+        data = b"".join(lines)
+        self.check_output(["s/ERROR/FATAL/g"], data, data.replace(b"ERROR", b"FATAL"))
+        self.check_output(
+            [r"s/ERROR/[&\\]/g"], data, data.replace(b"ERROR", b"[ERROR\\]")
+        )
+        self.check_output(
+            ["/ERROR/d"], data, b"".join(ln for ln in lines if b"ERROR" not in ln)
+        )
+        self.check_output(
+            ["-n", "/ERROR/p"],
+            data,
+            b"".join(ln for ln in lines if b"ERROR" in ln),
+        )
+
     def test_invalid_input(self):
         cases = [
             ([], "no script specified"),

@@ -7,9 +7,12 @@ let env.core.(
   num.(u8, u32, u64),
   option.(none, some),
   result.(err, ok, result),
+  simd.(simd),
   text.(bytes, str, string),
 )
 let env.std.(
+  cpu,
+  cpu.(avx2, has),
   fs,
   host.(
     argument, print, exit, success, failure, warn, write_output, read_input_into,
@@ -563,6 +566,173 @@ let previous : bytes -> u32 -> u32 :=
     previous data (i - 1)
   | _ i -> i
 
+let plain_rhs : bytes -> u32 -> bool :=
+  | rhs i when i < slice.len rhs -> (
+    match rhs[i] with
+      | 92 -> false
+      | 38 -> false
+      | _  -> plain_rhs rhs (i + 1)
+  )
+  | _ _ -> true
+
+let pair_scan16 : bytes -> u32 -> bytes -> simd u8 16 -> simd u8 16 -> u32 / diverge :=
+  | full i key p0 p1 when i < slice.len full -> (
+    let cur := full[i..slice.len full];
+    match slice.len cur with
+      | n when 33 ≤ n -> (
+        let m0 := simd.and (simd.eq (simd.load cur[0..16]) p0) (
+          simd.eq (simd.load cur[1..17]) p1
+        );
+        let m1 := simd.and (simd.eq (simd.load cur[16..32]) p0) (
+          simd.eq (simd.load cur[17..33]) p1
+        );
+        match simd.any (simd.or m0 m1) with
+          | false -> pair_scan16 full (i + 32) key p0 p1
+          | true  -> (
+            let at := match simd.any m0 with
+              | true  -> i
+              | false -> i + 16;
+            pair_hit16 full at key p0 p1
+          )
+      )
+      | n when 17 ≤ n -> (
+        let m0 := simd.and (simd.eq (simd.load cur[0..16]) p0) (
+          simd.eq (simd.load cur[1..17]) p1
+        );
+        match simd.any m0 with
+          | false -> pair_scan16 full (i + 16) key p0 p1
+          | true  -> pair_hit16 full i key p0 p1
+      )
+      | _             -> seek full i key
+  )
+  | full _ _ _ _ -> slice.len full
+
+let pair_hit16 : bytes -> u32 -> bytes -> simd u8 16 -> simd u8 16 -> u32 / diverge :=
+  | data i key p0 p1 when 0 < slice.len key -> (
+    let at := short data i key[0];
+    match at with
+      | k when k = slice.len data -> k
+      | _ -> match same_at data (at + 1) key 1 with
+        | true  -> at
+        | false -> pair_scan16 data (at + 1) key p0 p1
+  )
+  | _ i _ _ _ -> i
+
+let pair_scan32 :
+  has avx2 -> bytes -> u32 -> bytes -> simd u8 32 -> simd u8 32 -> u32 / diverge :=
+  | pf full i key p0 p1 when i < slice.len full -> (
+    let cur := full[i..slice.len full];
+    match slice.len cur with
+      | n when 65 ≤ n -> (
+        let m0 := simd.and (simd.eq (simd.load cur[0..32]) p0) (
+          simd.eq (simd.load cur[1..33]) p1
+        );
+        let m1 := simd.and (simd.eq (simd.load cur[32..64]) p0) (
+          simd.eq (simd.load cur[33..65]) p1
+        );
+        match simd.any (simd.or m0 m1) with
+          | false -> pair_scan32 pf full (i + 64) key p0 p1
+          | true  -> (
+            let at := match simd.any m0 with
+              | true  -> i
+              | false -> i + 32;
+            pair_hit32 pf full at key p0 p1
+          )
+      )
+      | n when 33 ≤ n -> (
+        let m0 := simd.and (simd.eq (simd.load cur[0..32]) p0) (
+          simd.eq (simd.load cur[1..33]) p1
+        );
+        match simd.any m0 with
+          | false -> pair_scan32 pf full (i + 32) key p0 p1
+          | true  -> pair_hit32 pf full i key p0 p1
+      )
+      | _             -> seek full i key
+  )
+  | _ full _ _ _ _ -> slice.len full
+
+let pair_hit32 :
+  has avx2 -> bytes -> u32 -> bytes -> simd u8 32 -> simd u8 32 -> u32 / diverge :=
+  | pf data i key p0 p1 when 0 < slice.len key -> (
+    let at := short data i key[0];
+    match at with
+      | k when k = slice.len data -> k
+      | _ -> match same_at data (at + 1) key 1 with
+        | true  -> at
+        | false -> pair_scan32 pf data (at + 1) key p0 p1
+  )
+  | _ _ i _ _ _ -> i
+
+let filter_lines16 :
+  bytes -> u32 -> bytes -> bool -> simd u8 16 -> simd u8 16 -> mut (vec u8) ->
+    () / alloc, fail oom, state, diverge :=
+  | data start key keep p0 p1 dst -> (
+    let at := pair_scan16 data start key p0 p1;
+    match at with
+      | i when i < slice.len data -> (
+        let first := line_start data at;
+        let stop  := next_byte data (at + slice.len key) 10 + 1;
+        let _     := match keep with
+          | true  -> put (span data first stop)  dst
+          | false -> put (span data start first) dst;
+        filter_lines16 data stop key keep p0 p1 dst
+      )
+      | _ when keep = false -> put (span data start (slice.len data)) dst
+      | _                   -> ()
+  )
+
+let filter_lines32 :
+  has avx2 -> bytes -> u32 -> bytes -> bool -> simd u8 32 -> simd u8 32 ->
+    mut (vec u8) -> () / alloc, fail oom, state, diverge :=
+  | pf data start key keep p0 p1 dst -> (
+    let at := pair_scan32 pf data start key p0 p1;
+    match at with
+      | i when i < slice.len data -> (
+        let first := line_start data at;
+        let stop  := next_byte data (at + slice.len key) 10 + 1;
+        let _     := match keep with
+          | true  -> put (span data first stop)  dst
+          | false -> put (span data start first) dst;
+        filter_lines32 pf data stop key keep p0 p1 dst
+      )
+      | _ when keep = false -> put (span data start (slice.len data)) dst
+      | _                   -> ()
+  )
+
+let replace_bulk16 :
+  bytes -> bytes -> bytes -> bool -> u32 -> simd u8 16 -> simd u8 16 -> mut (vec u8) ->
+    () / alloc, fail oom, state, diverge :=
+  | line key rhs plain start p0 p1 dst -> (
+    let at := pair_scan16 line start key p0 p1;
+    match at with
+      | i when slice.len line ≤ i -> put (span line start (slice.len line)) dst
+      | _ -> (
+        let end := at + slice.len key;
+        put (span line start at) dst;
+        let _ := match plain with
+          | true  -> put rhs dst
+          | false -> expand rhs 0 (span line at end) (span line end end) dst;
+        replace_bulk16 line key rhs plain end p0 p1 dst
+      )
+  )
+
+let replace_bulk32 :
+  has avx2 -> bytes -> bytes -> bytes -> bool -> u32 -> simd u8 32 -> simd u8 32 ->
+    mut (vec u8) -> () / alloc, fail oom, state, diverge :=
+  | pf line key rhs plain start p0 p1 dst -> (
+    let at := pair_scan32 pf line start key p0 p1;
+    match at with
+      | i when slice.len line ≤ i -> put (span line start (slice.len line)) dst
+      | _ -> (
+        let end := at + slice.len key;
+        put (span line start at) dst;
+        let _ := match plain with
+          | true  -> put rhs dst
+          | false -> expand rhs 0 (span line at end) (span line end end) dst;
+        replace_bulk32 pf line key rhs plain end p0 p1 dst
+      )
+  )
+
 // Once a line matches, its remaining occurrences must not select it again.
 let filter_lines :
   bytes -> u32 -> bytes -> bool -> mut (vec u8) ->
@@ -619,13 +789,39 @@ let block :
         let _     := match cmds[0].op with
           | 115 -> (
             let key := str.bytes (string.view cmds[0].needle.prefix);
-            match replace cmds[0] lines key 0 0 buf.out.data with
-              | true  -> ()
-              | false -> put lines buf.out.data
+            let rhs := str.bytes (string.view cmds[0].replacement);
+            match 1 < slice.len key with
+              | true  -> (
+                let plain := plain_rhs rhs 0;
+                match cpu.find avx2 with
+                  | some pf ->
+                    replace_bulk32 pf lines key rhs plain 0 (simd.splat 32 key[0]) (
+                      simd.splat 32 key[1]
+                    ) buf.out.data
+                  | none    ->
+                    replace_bulk16 lines key rhs plain 0 (simd.splat 16 key[0]) (
+                      simd.splat 16 key[1]
+                    ) buf.out.data
+              )
+              | false -> match replace cmds[0] lines key 0 0 buf.out.data with
+                | true  -> ()
+                | false -> put lines buf.out.data
           )
           | _   -> (
             let key := str.bytes (string.view cmds[0].address);
-            filter_lines lines 0 key quiet buf.out.data
+            match 1 < slice.len key with
+              | true  -> (
+                match cpu.find avx2 with
+                  | some pf ->
+                    filter_lines32 pf lines 0 key quiet (simd.splat 32 key[0]) (
+                      simd.splat 32 key[1]
+                    ) buf.out.data
+                  | none    ->
+                    filter_lines16 lines 0 key quiet (simd.splat 16 key[0]) (
+                      simd.splat 16 key[1]
+                    ) buf.out.data
+              )
+              | false -> filter_lines lines 0 key quiet buf.out.data
           );
         chunk data last cmds quiet buf
       )
