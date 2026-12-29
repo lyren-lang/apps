@@ -1,21 +1,18 @@
 let env.core.(
-  array.(slice, vec),
+  arith.(div),
+  array.(array, slice, vec),
   bool.(bool, decide_bool, false, true),
   effect.(attempt, diverge, fail, state),
   failure.(oom),
-  mem.(alloc, arena, mut, ref),
+  mem.(alloc, arena, mut, provider, ref),
   num.(u8, u32, u64),
   option.(none, option, some),
   result.(err, ok, result),
+  simd.(simd),
   text.(bytes, str, string),
 )
 
-let env.std.(
-  fs, hash, host, list, text.builder,
-  text.builder.(builder),
-  list.(cons, list, nil),
-  num.u32, text, text.diff, vec,
-)
+let env.std.(cpu, cpu.(avx2, has), fs, hash, host, num.u32, text, vec)
 
 let usage :
   string :=
@@ -27,24 +24,101 @@ let trouble : ref string -> host.exit / io :=
     host.failure 2
   )
 
-let write : ref string -> host.exit -> host.exit / io :=
+let write_str : ref string -> host.exit -> host.exit / io :=
   | message status -> match host.print message with
     | ok _      -> status
     | err cause -> trouble (host.reason cause)
 
-let read :
-  ref string ->
-    result string host.io_error / alloc, fail oom, io, fs.read, state, diverge :=
-  | path when string.view path = "-" -> (
-    let room := arena 4294967295;
-    let data := mut (vec.empty_in room ());
-    match host.gather_input data with
-      | err cause -> err cause
-      | ok _ -> match str.from_utf8 (vec.view data) with
-        | ok value -> ok "${value}"
-        | err _    -> err host.no_text
+let write_bytes : bytes -> host.exit -> host.exit / io :=
+  | data status -> match host.write_output data with
+    | ok _      -> status
+    | err cause -> trouble (host.reason cause)
+
+let ascii_tail : bytes -> u32 -> bool :=
+  | b i when i < slice.len b -> (
+    match b[i] < 128 with
+      | true  -> ascii_tail b (i + 1)
+      | false -> false
   )
-  | path -> fs.read_to_string path
+  | _ _ -> true
+
+let ascii16 : bytes -> simd u8 16 -> bool / diverge :=
+  | b hi when 32 ≤ slice.len b -> (
+    let m := simd.max (simd.load b[0..16]) (simd.load b[16..32]);
+    match simd.all (simd.lt_u m hi) with
+      | true  -> ascii16 b[32..slice.len b] hi
+      | false -> false
+  )
+  | b hi when 16 ≤ slice.len b -> (
+    match simd.all (simd.lt_u (simd.load b[0..16]) hi) with
+      | true  -> ascii_tail b[16..slice.len b] 0
+      | false -> false
+  )
+  | b _ -> ascii_tail b 0
+
+let ascii32 : has avx2 -> bytes -> simd u8 32 -> bool / diverge :=
+  | pf b hi when 64 ≤ slice.len b -> (
+    let m := simd.max (simd.load b[0..32]) (simd.load b[32..64]);
+    match simd.all (simd.lt_u m hi) with
+      | true  -> ascii32 pf b[64..slice.len b] hi
+      | false -> false
+  )
+  | pf b hi when 32 ≤ slice.len b -> (
+    match simd.all (simd.lt_u (simd.load b[0..32]) hi) with
+      | true  -> ascii16 b[32..slice.len b] (simd.splat 16 (u8 128))
+      | false -> false
+  )
+  | _ b _ -> ascii16 b (simd.splat 16 (u8 128))
+
+let valid_utf8 : bytes -> bool / diverge :=
+  | b -> (
+    let pure_ascii := match cpu.find avx2 with
+      | some pf -> ascii32 pf b (simd.splat 32 (u8 128))
+      | none    -> ascii16 b (simd.splat 16 (u8 128));
+    match pure_ascii with
+      | true  -> true
+      | false -> match str.from_utf8 b with
+        | ok _  -> true
+        | err _ -> false
+  )
+
+let read_into_vec :
+  ref string -> mut (vec u8) ->
+    result () host.io_error / alloc, fail oom, io, fs.read, state, diverge :=
+  | path dst -> (
+    let res := match text.equal (string.view path) "-" with
+      | true  -> host.gather_input dst
+      | false -> match fs.read_into path dst with
+        | ok _      -> ok ()
+        | err cause -> err cause;
+    match res with
+      | err cause -> err cause
+      | ok _ -> match valid_utf8 (vec.view dst) with
+        | true  -> ok ()
+        | false -> err host.no_text
+  )
+
+let put_bytes : bytes -> mut (vec u8) -> () / alloc, fail oom, state :=
+  | data dst -> match vec.append data dst with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let put_byte : u8 -> mut (vec u8) -> () / alloc, fail oom, state :=
+  | b dst -> match vec.push b dst with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let put_u32_rev : u32 -> mut (vec u8) -> () / alloc, fail oom, state, diverge :=
+  | n dst -> (
+    let q := div n 10;
+    let r := n - q * 10;
+    match 0 < q with
+      | true  -> put_u32_rev q dst
+      | false -> ();
+    match r with
+      | _ when r < 10 -> put_byte (u8 r + 48) dst
+      | _             -> ()
+  )
 
 // A missing bit proves that no equal line occurs in the opposite text.
 // Collisions keep candidates for an exact comparison or the general diff.
@@ -52,7 +126,7 @@ let capacity : u32 -> u32 -> u32 / diverge :=
   | n k when 64 * k < n ∧ k < 16384 -> capacity n (2 * k)
   | _ k -> k
 
-let clear : u32 -> u64 :=
+let clear_word : u32 -> u64 :=
   | _ -> 0
 
 let slot : u64 -> u32 -> u32 :=
@@ -129,7 +203,7 @@ let index :
           | false -> ()
           | true  -> (
             match vec.len twice with
-              | 0 -> vec.grow (vec.len seen) clear twice
+              | 0 -> vec.grow (vec.len seen) clear_word twice
               | _ -> ();
             let _ := remember h k twice;
             ()
@@ -138,13 +212,15 @@ let index :
       )
   )
 
-let line : str -> slice u32 -> u32 -> str :=
+let line_bytes : bytes -> slice u32 -> u32 -> bytes :=
   | source offsets i when i < slice.len offsets ∧ 1 < slice.len offsets - i -> (
-    match str.slice offsets[i] offsets[i + 1] source with
-      | ok part -> part
-      | err _   -> ""
+    let lo := offsets[i];
+    let hi := offsets[i + 1];
+    match lo ≤ hi ∧ hi ≤ slice.len source with
+      | true  -> source[lo..hi]
+      | false -> str.bytes ""
   )
-  | _ _ _ -> ""
+  | _ _ _ -> str.bytes ""
 
 let edit := (
   a  : u32,
@@ -154,23 +230,94 @@ let edit := (
   at : u32
 )
 
-let agrees : str -> str -> u32 -> bool :=
-  | row new at when at ≤ str.len new ∧ str.len row ≤ str.len new - at -> (
-    let end := at + str.len row;
-    match str.slice at end new with
-      | ok part when text.equal row part ->
-        decide_bool (end = str.len new) ∨ text.ends "\n" row
-      | _                                -> false
+let bytes_eq_tail : bytes -> bytes -> u32 -> bool :=
+  | a b i when i < slice.len a ∧ i < slice.len b -> (
+    match decide_bool (a[i] = b[i]) with
+      | true  -> bytes_eq_tail a b (i + 1)
+      | false -> false
+  )
+  | _ _ _ -> true
+
+let bytes_eq16 : bytes -> bytes -> bool / diverge :=
+  | a b when 32 ≤ slice.len a ∧ 32 ≤ slice.len b -> (
+    let e0 := simd.eq (simd.load a[0..16])  (simd.load b[0..16]);
+    let e1 := simd.eq (simd.load a[16..32]) (simd.load b[16..32]);
+    match simd.all (simd.and e0 e1) with
+      | true  -> bytes_eq16 a[32..slice.len a] b[32..slice.len b]
+      | false -> false
+  )
+  | a b when 16 ≤ slice.len a ∧ 16 ≤ slice.len b -> (
+    match simd.all (simd.eq (simd.load a[0..16]) (simd.load b[0..16])) with
+      | true  -> bytes_eq_tail a[16..slice.len a] b[16..slice.len b] 0
+      | false -> false
+  )
+  | a b -> bytes_eq_tail a b 0
+
+let bytes_eq32 : has avx2 -> bytes -> bytes -> bool / diverge :=
+  | pf a b when 64 ≤ slice.len a ∧ 64 ≤ slice.len b -> (
+    let e0 := simd.eq (simd.load a[0..32])  (simd.load b[0..32]);
+    let e1 := simd.eq (simd.load a[32..64]) (simd.load b[32..64]);
+    match simd.all (simd.and e0 e1) with
+      | true  -> bytes_eq32 pf a[64..slice.len a] b[64..slice.len b]
+      | false -> false
+  )
+  | pf a b when 32 ≤ slice.len a ∧ 32 ≤ slice.len b -> (
+    match simd.all (simd.eq (simd.load a[0..32]) (simd.load b[0..32])) with
+      | true  -> bytes_eq16 a[32..slice.len a] b[32..slice.len b]
+      | false -> false
+  )
+  | _ a b -> bytes_eq16 a b
+
+let bytes_equal : bytes -> bytes -> bool / diverge :=
+  | a b when slice.len a = slice.len b -> (
+    match cpu.find avx2 with
+      | some pf -> bytes_eq32 pf a b
+      | none    -> bytes_eq16 a b
+  )
+  | _ _ -> false
+
+let agrees_bytes16 : bytes -> bytes -> u32 -> bool / diverge :=
+  | row new at when at ≤ slice.len new ∧ slice.len row ≤ slice.len new - at -> (
+    let end := at + slice.len row;
+    match bytes_eq16 row new[at..end] with
+      | false -> false
+      | true  ->
+        decide_bool (end = slice.len new)
+          ∨ (0 < slice.len row ∧ decide_bool (row[slice.len row - 1] = 10))
   )
   | _ _ _ -> false
 
-let equal_span : str -> str -> slice u32 -> u32 -> u32 -> u32 -> bool :=
+let agrees_bytes32 : has avx2 -> bytes -> bytes -> u32 -> bool / diverge :=
+  | pf row new at when at ≤ slice.len new ∧ slice.len row ≤ slice.len new - at -> (
+    let end := at + slice.len row;
+    match bytes_eq32 pf row new[at..end] with
+      | false -> false
+      | true  ->
+        decide_bool (end = slice.len new)
+          ∨ (0 < slice.len row ∧ decide_bool (row[slice.len row - 1] = 10))
+  )
+  | _ _ _ _ -> false
+
+let equal_span16 : bytes -> bytes -> slice u32 -> u32 -> u32 -> u32 -> bool / diverge :=
   | old new xs a end pos when a < slice.len xs ∧ end < slice.len xs -> (
-    match str.slice xs[a] xs[end] old with
-      | ok group -> agrees group new pos
-      | err _    -> false
+    let lo := xs[a];
+    let hi := xs[end];
+    match lo ≤ hi ∧ hi ≤ slice.len old with
+      | true  -> agrees_bytes16 old[lo..hi] new pos
+      | false -> false
   )
   | _ _ _ _ _ _ -> false
+
+let equal_span32 :
+  has avx2 -> bytes -> bytes -> slice u32 -> u32 -> u32 -> u32 -> bool / diverge :=
+  | pf old new xs a end pos when a < slice.len xs ∧ end < slice.len xs -> (
+    let lo := xs[a];
+    let hi := xs[end];
+    match lo ≤ hi ∧ hi ≤ slice.len old with
+      | true  -> agrees_bytes32 pf old[lo..hi] new pos
+      | false -> false
+  )
+  | _ _ _ _ _ _ _ -> false
 
 let added :
   bytes -> slice u64 -> u32 -> u32 -> mut (vec u32) ->
@@ -200,26 +347,26 @@ let mark_lines : bytes -> u32 -> mut (vec u64) -> () / state, diverge :=
   | _ _ _ -> ()
 
 // Repeated deletions need a second test. Build the other filter only on demand.
-let absent : u64 -> str -> mut (vec u64) -> bool / alloc, fail oom, state, diverge :=
+let absent : u64 -> bytes -> mut (vec u64) -> bool / alloc, fail oom, state, diverge :=
   | h new other -> (
     match vec.len other with
       | 0 -> (
-        vec.grow (capacity (str.len new) 64) clear other;
-        mark_lines (str.bytes new) 0 other
+        vec.grow (capacity (slice.len new) 64) clear_word other;
+        mark_lines new 0 other
       )
       | _ -> ();
     ¬possible h (slot h (vec.len other)) (vec.view other)
   )
 
 let removed :
-  str -> str -> slice u32 -> slice u64 -> u32 -> u32 -> mut (vec u64) ->
+  bytes -> bytes -> slice u32 -> slice u64 -> u32 -> u32 -> mut (vec u64) ->
     u32 / alloc, fail oom, state, diverge :=
   | old new xs seen i pos other when i < slice.len xs - 1 -> (
-    let row := line old xs i;
-    match agrees row new pos with
+    let row := line_bytes old xs i;
+    match agrees_bytes16 row new pos with
       | true  -> i
       | false -> (
-        let (_, h) := scan (str.bytes row) 0 hash.start;
+        let (_, h) := scan row 0 hash.start;
         match unique h seen ∨ absent h new other with
           | true  -> removed old new xs seen (i + 1) pos other
           | false -> 0xffffffff
@@ -228,78 +375,157 @@ let removed :
   | _ _ _ _ i _ _ -> i
 
 // Insertions cannot occur in the old text. A unique deleted line cannot
-// match a retained line. Only return a script if all retained lines pair.
-let align :
-  str -> str -> slice u32 -> slice u64 -> slice u64 -> u32 -> u32 -> u32 -> list edit ->
-    mut (vec u32) -> mut (vec u64) ->
-    option (list edit) / alloc, fail oom, state, diverge :=
-  | old new xs present repeated a b pos edits ys other
-    when a < slice.len xs
+// match a retained line. Only return true if all retained lines pair.
+let align16 :
+  bytes -> bytes -> slice u32 -> slice u64 -> slice u64 -> u32 -> u32 -> u32 ->
+    mut (vec edit) -> mut (vec u32) -> mut (vec u64) ->
+    bool / alloc, fail oom, state, diverge :=
+  | old new xs present repeated a b pos edits ys other -> (
+    let step64 := a < slice.len xs
       ∧ 65 < slice.len xs - a
       ∧ decide_bool (a & 63 = 0)
-      ∧ equal_span old new xs a (a + 64) pos -> (
+      ∧ equal_span16 old new xs a (a + 64) pos;
+    match step64 with
+      | true when a < slice.len xs ∧ 64 < slice.len xs - a -> (
         let next := pos + (xs[a + 64] - xs[a]);
-        align old new xs present repeated (a + 64) (b + 64) next edits ys other
+        align16 old new xs present repeated (a + 64) (b + 64) next edits ys other
       )
-  | old new xs present repeated a b pos edits ys other
-    when a < slice.len xs
-      ∧ 9 < slice.len xs - a
-      ∧ decide_bool (a & 7 = 0)
-      ∧ equal_span old new xs a (a + 8) pos -> (
-        let next := pos + (xs[a + 8] - xs[a]);
-        align old new xs present repeated (a + 8) (b + 8) next edits ys other
+      | _ -> (
+        let step8 := a < slice.len xs
+          ∧ 9 < slice.len xs - a
+          ∧ decide_bool (a & 7 = 0)
+          ∧ equal_span16 old new xs a (a + 8) pos;
+        match step8 with
+          | true when a < slice.len xs ∧ 8 < slice.len xs - a -> (
+            let next := pos + (xs[a + 8] - xs[a]);
+            align16 old new xs present repeated (a + 8) (b + 8) next edits ys other
+          )
+          | _ -> (
+            let step1 := a < slice.len xs
+              ∧ 1 < slice.len xs - a
+              ∧ equal_span16 old new xs a (a + 1) pos;
+            match step1 with
+              | true when a < slice.len xs ∧ 1 < slice.len xs - a     -> (
+                let next := pos + (xs[a + 1] - xs[a]);
+                align16 old new xs present repeated (a + 1) (b + 1) next edits ys other
+              )
+              | _ when (a = slice.len xs - 1) ∧ (pos = slice.len new) -> true
+              | _ -> (
+                let start := vec.len ys;
+                match vec.push pos ys with
+                  | ok _  -> ()
+                  | err _ -> fail (oom ());
+                let (y, next) := added new present b pos ys;
+                let x := removed old new xs repeated a next other;
+                match x with
+                  | 0xffffffff               -> false
+                  | _ when (x = a) ∧ (y = b) -> false
+                  | _ -> (
+                    match vec.push (
+                      edit (a := a, b := b, x := x, y := y, at := start)
+                    ) edits with
+                      | err _ -> fail (oom ())
+                      | ok _  ->
+                        align16 old new xs present repeated x y next edits ys other
+                  )
+              )
+          )
       )
-  | old new xs present repeated a b pos edits ys other
-    when a < slice.len xs
-      ∧ 1 < slice.len xs - a
-      ∧ equal_span old new xs a (a + 1) pos -> (
-        let next := pos + (xs[a + 1] - xs[a]);
-        align old new xs present repeated (a + 1) (b + 1) next edits ys other
-      )
-  | _ new xs _ _ a _ pos edits _ _ when (a = slice.len xs - 1) ∧ (pos = str.len new) ->
-    some (list.reverse edits)
-  | old new xs present repeated a b pos edits ys other -> (
-    let start := vec.len ys;
-    match vec.push pos ys with
-      | ok _  -> ()
-      | err _ -> fail (oom ());
-    let (y, next) := added (str.bytes new) present b pos ys;
-    let x := removed old new xs repeated a next other;
-    match x with
-      | 0xffffffff               -> none
-      | _ when (x = a) ∧ (y = b) -> none
-      | _ ->
-        align old new xs present repeated x y next (
-          cons (edit (a := a, b := b, x := x, y := y, at := start), edits)
-        ) ys other
   )
 
+let align32 :
+  has avx2 -> bytes -> bytes -> slice u32 -> slice u64 -> slice u64 -> u32 -> u32 ->
+    u32 -> mut (vec edit) -> mut (vec u32) -> mut (vec u64) ->
+    bool / alloc, fail oom, state, diverge :=
+  | pf old new xs present repeated a b pos edits ys other -> (
+    let step64 := a < slice.len xs
+      ∧ 65 < slice.len xs - a
+      ∧ decide_bool (a & 63 = 0)
+      ∧ equal_span32 pf old new xs a (a + 64) pos;
+    match step64 with
+      | true when a < slice.len xs ∧ 64 < slice.len xs - a -> (
+        let next := pos + (xs[a + 64] - xs[a]);
+        align32 pf old new xs present repeated (a + 64) (b + 64) next edits ys other
+      )
+      | _ -> (
+        let step8 := a < slice.len xs
+          ∧ 9 < slice.len xs - a
+          ∧ decide_bool (a & 7 = 0)
+          ∧ equal_span32 pf old new xs a (a + 8) pos;
+        match step8 with
+          | true when a < slice.len xs ∧ 8 < slice.len xs - a -> (
+            let next := pos + (xs[a + 8] - xs[a]);
+            align32 pf old new xs present repeated (a + 8) (b + 8) next edits ys other
+          )
+          | _ -> (
+            let step1 := a < slice.len xs
+              ∧ 1 < slice.len xs - a
+              ∧ equal_span32 pf old new xs a (a + 1) pos;
+            match step1 with
+              | true when a < slice.len xs ∧ 1 < slice.len xs - a     -> (
+                let next := pos + (xs[a + 1] - xs[a]);
+                align32 pf old new xs present repeated (a + 1) (
+                  b + 1
+                ) next edits ys other
+              )
+              | _ when (a = slice.len xs - 1) ∧ (pos = slice.len new) -> true
+              | _ -> (
+                let start := vec.len ys;
+                match vec.push pos ys with
+                  | ok _  -> ()
+                  | err _ -> fail (oom ());
+                let (y, next) := added new present b pos ys;
+                let x := removed old new xs repeated a next other;
+                match x with
+                  | 0xffffffff               -> false
+                  | _ when (x = a) ∧ (y = b) -> false
+                  | _ -> (
+                    match vec.push (
+                      edit (a := a, b := b, x := x, y := y, at := start)
+                    ) edits with
+                      | err _ -> fail (oom ())
+                      | ok _  ->
+                        align32 pf old new xs present repeated x y next edits ys other
+                  )
+              )
+          )
+      )
+  )
+
+let align :
+  bytes -> bytes -> slice u32 -> slice u64 -> slice u64 -> u32 -> u32 -> u32 ->
+    mut (vec edit) -> mut (vec u32) -> mut (vec u64) ->
+    bool / alloc, fail oom, state, diverge :=
+  | old new xs present repeated a b pos edits ys other -> match cpu.find avx2 with
+    | some pf -> align32 pf old new xs present repeated a b pos edits ys other
+    | none    -> align16 old new xs present repeated a b pos edits ys other
+
 let emit :
-  str -> str -> slice u32 -> u32 -> u32 -> mut builder ->
+  u8 -> bytes -> slice u32 -> u32 -> u32 -> mut (vec u8) ->
     () / alloc, fail oom, state, diverge :=
-  | sign source offsets i end page when i < end -> (
-    let row := line source offsets i;
-    builder.add sign page;
-    builder.add row  page;
-    match text.ends "\n" row with
+  | sign source offsets i end out when i < end -> (
+    let row := line_bytes source offsets i;
+    put_byte  sign out;
+    put_bytes row  out;
+    match 0 < slice.len row ∧ decide_bool (row[slice.len row - 1] = 10) with
       | true  -> ()
-      | false -> builder.add "\n\\ No newline at end of file\n" page;
-    emit sign source offsets (i + 1) end page
+      | false -> put_bytes (str.bytes "\n\\ No newline at end of file\n") out;
+    emit sign source offsets (i + 1) end out
   )
   | _ _ _ _ _ _ -> ()
 
-let extent : u32 -> u32 -> mut builder -> () / alloc, fail oom, state :=
-  | start end page when start = end -> (
-    builder.add_u64 (u64 start) page;
-    builder.add ",0" page
+let extent : u32 -> u32 -> mut (vec u8) -> () / alloc, fail oom, state, diverge :=
+  | start end out when start = end -> (
+    put_u32_rev start out;
+    put_bytes (str.bytes ",0") out
   )
-  | start end page -> (
-    builder.add_u64 (u64 start + 1) page;
+  | start end out -> (
+    put_u32_rev (start + 1) out;
     match end - start with
       | 1 -> ()
       | n -> (
-        builder.add "," page;
-        builder.add_u64 (u64 n) page
+        put_byte    44 out;
+        put_u32_rev n  out
       )
   )
 
@@ -307,66 +533,484 @@ let minimum : u32 -> u32 -> u32 :=
   | a b when a < b -> a
   | _ b            -> b
 
-let group :
-  u32 -> edit -> list edit -> list edit ->
-    (edit, list edit, list edit) / alloc, fail oom :=
-  | context last (cons (next, rest)) inside
-    when next.a - last.x ≤ context ∨ next.a - last.x - context ≤ context ->
-      group context next rest (cons (next, inside))
-  | _ last rest inside -> (last, list.reverse inside, rest)
+let group_end : u32 -> slice edit -> u32 -> u32 / diverge :=
+  | context edits idx when idx < slice.len edits ∧ idx + 1 < slice.len edits -> (
+    let last := edits[idx];
+    let next := edits[idx + 1];
+    match next.a - last.x ≤ context ∨ next.a - last.x - context ≤ context with
+      | true  -> group_end context edits (idx + 1)
+      | false -> idx
+  )
+  | _ _ idx -> idx
 
 let body :
-  str -> str -> slice u32 -> slice u32 -> u32 -> u32 -> list edit -> mut builder ->
-    () / alloc, fail oom, state, diverge :=
-  | old new xs ys i end (cons (e, rest)) page -> (
-    emit " " old xs i e.a page;
-    emit "-" old xs e.a e.x page;
-    emit "+" new ys e.at (e.at + (e.y - e.b)) page;
-    body old new xs ys e.x end rest page
+  bytes -> bytes -> slice u32 -> slice u32 -> u32 -> u32 -> slice edit -> u32 -> u32 ->
+    mut (vec u8) -> () / alloc, fail oom, state, diverge :=
+  | old new xs ys i end edits idx stop out when idx ≤ stop ∧ idx < slice.len edits -> (
+    let e := edits[idx];
+    emit 32 old xs i e.a out;
+    emit 45 old xs e.a e.x out;
+    emit 43 new ys e.at (e.at + (e.y - e.b)) out;
+    body old new xs ys e.x end edits (idx + 1) stop out
   )
-  | old _ xs _ i end nil page -> emit " " old xs i end page
+  | old _ xs _ i end _ _ _ out -> emit 32 old xs i end out
 
 let render :
-  u32 -> str -> str -> slice u32 -> slice u32 -> list edit -> mut builder ->
-    () / alloc, fail oom, state, diverge :=
-  | n old new xs ys (cons (e, rest)) page -> (
-    let (last, edits, more) := group n e rest (cons (e, nil));
+  u32 -> bytes -> bytes -> slice u32 -> slice u32 -> slice edit -> u32 ->
+    mut (vec u8) -> () / alloc, fail oom, state, diverge :=
+  | n old new xs ys edits idx out when idx < slice.len edits -> (
+    let stop := group_end n edits idx;
+    let e    := edits[idx];
+    let last := match stop < slice.len edits with
+      | true  -> edits[stop]
+      | false -> e;
     let lead := minimum n e.a;
     let tail := minimum n (slice.len xs - 1 - last.x);
-    builder.add "@@ -" page;
-    extent (e.a - lead) (last.x + tail) page;
-    builder.add " +" page;
-    extent (e.b - lead) (last.y + tail) page;
-    builder.add " @@\n" page;
-    body old new xs ys (e.a - lead) (last.x + tail) edits page;
-    render n old new xs ys more page
+    put_bytes (str.bytes "@@ -") out;
+    extent (e.a - lead) (last.x + tail) out;
+    put_bytes (str.bytes " +") out;
+    extent (e.b - lead) (last.y + tail) out;
+    put_bytes (str.bytes " @@\n") out;
+    body old new xs ys (e.a - lead) (last.x + tail) edits idx stop out;
+    render n old new xs ys edits (stop + 1) out
   )
-  | _ _ _ _ _ nil _ -> ()
+  | _ _ _ _ _ _ _ _ -> ()
+
+// Vector-backed Myers fallback so ldiff lowers directly through Coda without lists.
+let span := (
+  line  : u32,
+  count : u32
+)
+
+let change := (
+  before : span,
+  after  : span
+)
+
+let box := (
+  top    : u32,
+  bottom : u32,
+  left   : u32,
+  right  : u32
+)
+
+let meeting := (
+  | met (u32, u32)
+  | apart
+)
+
+let byte_marks : array u8 8 := [0, 0, 0, 0, 0, 0, 0, 0]
+
+let word_zeros : array u32 8 := [0, 0, 0, 0, 0, 0, 0, 0]
+
+let fill_u8 : u32 -> mut (vec u8) -> () / alloc, fail oom, state, diverge :=
+  | n xs when n ≤ 8 -> (
+    match vec.append byte_marks[0..n] xs with
+      | ok _  -> ()
+      | err _ -> fail (oom ())
+  )
+  | n xs -> (
+    match vec.append byte_marks[0..8] xs with
+      | ok _  -> fill_u8 (n - 8) xs
+      | err _ -> fail (oom ())
+  )
+
+let fill_u32 : u32 -> mut (vec u32) -> () / alloc, fail oom, state, diverge :=
+  | n xs when n ≤ 8 -> (
+    match vec.append word_zeros[0..n] xs with
+      | ok _  -> ()
+      | err _ -> fail (oom ())
+  )
+  | n xs -> (
+    match vec.append word_zeros[0..8] xs with
+      | ok _  -> fill_u32 (n - 8) xs
+      | err _ -> fail (oom ())
+  )
+
+let myers_line_end : bytes -> u32 -> u32 :=
+  | data at when at < slice.len data -> (
+    match data[at] with
+      | 10 -> at + 1
+      | _  -> myers_line_end data (at + 1)
+  )
+  | _ at -> at
+
+let starts_of : bytes -> u32 -> mut (vec u32) -> () / alloc, fail oom, state, diverge :=
+  | data at starts -> match vec.push at starts with
+    | err _ -> fail (oom ())
+    | ok _ when at < slice.len data -> starts_of data (myers_line_end data at) starts
+    | ok _ -> ()
+
+let same_line :
+  bytes -> bytes -> slice u32 -> slice u32 -> u32 -> u32 -> bool / diverge :=
+  | one two first second row column
+    when row < slice.len first
+      ∧ 1 < slice.len first - row
+      ∧ column < slice.len second
+      ∧ 1 < slice.len second - column -> (
+        let a := first[row];
+        let b := first[row + 1];
+        let c := second[column];
+        let d := second[column + 1];
+        match decide_bool (
+          b - a = d - c
+        ) ∧ a ≤ b ∧ b ≤ slice.len one ∧ c ≤ d ∧ d ≤ slice.len two with
+          | false -> false
+          | true  -> bytes_eq16 one[a..b] two[c..d]
+      )
+  | _ _ _ _ _ _ -> false
+
+let slide_down :
+  bytes -> bytes -> slice u32 -> slice u32 -> u32 -> u32 -> u32 -> u32 ->
+    u32 / diverge :=
+  | one two first second row column bottom right when row < bottom ∧ column < right -> (
+    match same_line one two first second row column with
+      | true  -> slide_down one two first second (row + 1) (column + 1) bottom right
+      | false -> row
+  )
+  | _ _ _ _ row _ _ _ -> row
+
+let slide_up :
+  bytes -> bytes -> slice u32 -> slice u32 -> u32 -> u32 -> u32 -> u32 ->
+    u32 / diverge :=
+  | one two first second row column top left when top < row ∧ left < column -> (
+    match same_line one two first second (row - 1) (column - 1) with
+      | true  -> slide_up one two first second (row - 1) (column - 1) top left
+      | false -> row
+  )
+  | _ _ _ _ row _ _ _ -> row
+
+let keep_marks : mut (slice u8) -> u32 -> u32 -> u32 -> () / state, diverge :=
+  | _ _ _ 0 -> ()
+  | xs row column count when row < slice.len xs ∧ column < slice.len xs -> (
+    xs[row] := 1;
+    xs[column] := 1;
+    keep_marks xs (row + 1) (column + 1) (count - 1)
+  )
+  | _ _ _ _ -> ()
+
+let clear_diag :
+  u32 -> u32 -> mut (slice u32) -> mut (slice u32) -> () / state, diverge :=
+  | at stop down up when at < stop ∧ at < slice.len down ∧ at < slice.len up -> (
+    down[at] := 0;
+    up[at] := 0;
+    clear_diag (at + 1) stop down up
+  )
+  | _ _ _ _ -> ()
+
+let lowest : u32 -> u32 -> u32 -> u32 :=
+  | center reach round when round ≤ reach -> center - round
+  | _ reach round -> 1 + (round - reach & 1)
+
+let highest : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | center _ most round when center + round ≤ most -> center + round
+  | center _ most round -> most - (center + round - most & 1)
+
+let start_down : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | _ _ _ _ 0 -> 1
+  | above below at height _ -> (
+    let down := match above with
+      | 0             -> 0
+      | v when v ≤ at -> v
+      | _             -> 0;
+    let right := match below with
+      | 0                 -> 0
+      | v when v ≤ height -> v + 1
+      | _                 -> 0;
+    match (down, right) with
+      | _ when down < right -> right
+      | _                   -> down
+  )
+
+let start_up : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | _ _ _ _ height 0 -> height + 1
+  | below above at width _ _ -> (
+    let up := match below with
+      | 0 -> 0
+      | v when at ≤ v + width -> v
+      | _                     -> 0;
+    let left := match above with
+      | 0 -> 0
+      | 1 -> 0
+      | v -> v - 1;
+    match (up, left) with
+      | (0, _)           -> left
+      | (_, 0)           -> up
+      | _ when left < up -> left
+      | _                -> up
+  )
+
+let sweep_down :
+  bytes -> bytes -> slice u32 -> slice u32 -> mut (slice u32) -> mut (slice u32) ->
+    box -> u32 -> u32 -> u32 -> meeting / state, diverge :=
+  | one two xs ys down up b round at last
+    when at ≤ last ∧ 0 < at ∧ at < slice.len down ∧ 1 < slice.len down - at -> (
+      let height := b.bottom - b.top;
+      let width  := b.right  - b.left;
+      match start_down down[at + 1] down[at - 1] at height round with
+        | 0 -> sweep_down one two xs ys down up b round (at + 2) last
+        | more when at < slice.len down ∧ at < slice.len up -> (
+          let from := more - 1;
+          let row  := slide_down one two xs ys (b.top + from) (
+            b.left + from + width + 1 - at
+          ) b.bottom b.right - b.top;
+          down[at] := row + 1;
+          match up[at] with
+            | back when 0 < back ∧ back ≤ row + 1 ->
+              met (b.top + row, b.left + row + width + 1 - at)
+            | _ -> sweep_down one two xs ys down up b round (at + 2) last
+        )
+        | _                                                 -> apart
+    )
+  | _ _ _ _ _ _ _ _ _ _ -> apart
+
+let sweep_up :
+  bytes -> bytes -> slice u32 -> slice u32 -> mut (slice u32) -> mut (slice u32) ->
+    box -> u32 -> u32 -> u32 -> meeting / state, diverge :=
+  | one two xs ys down up b round at last
+    when at ≤ last ∧ 0 < at ∧ at < slice.len up ∧ 1 < slice.len up - at -> (
+      let height := b.bottom - b.top;
+      let width  := b.right  - b.left;
+      match start_up up[at - 1] up[at + 1] at width height round with
+        | 0 -> sweep_up one two xs ys down up b round (at + 2) last
+        | more when at < slice.len up ∧ at < slice.len down -> (
+          let from := more - 1;
+          let row  := slide_up one two xs ys (b.top + from) (
+            b.left + from + width + 1 - at
+          ) b.top b.left - b.top;
+          up[at] := row + 1;
+          match down[at] with
+            | front when row < front -> met (b.top + row, b.left + row + width + 1 - at)
+            | _ -> sweep_up one two xs ys down up b round (at + 2) last
+        )
+        | _                                                 -> apart
+    )
+  | _ _ _ _ _ _ _ _ _ _ -> apart
+
+let meet :
+  bytes -> bytes -> slice u32 -> slice u32 -> mut (slice u32) -> mut (slice u32) ->
+    box -> u32 -> (u32, u32) / state, diverge :=
+  | one two xs ys down up b round -> (
+    let height := b.bottom - b.top;
+    let width  := b.right  - b.left;
+    let first  := lowest (width + 1) width round;
+    let last   := highest (width + 1) height (height + width + 1) round;
+    match sweep_down one two xs ys down up b round first last with
+      | met place -> place
+      | apart     -> (
+        let low  := lowest (height + 1) height round;
+        let high := highest (height + 1) width (height + width + 1) round;
+        match sweep_up one two xs ys down up b round low high with
+          | met place -> place
+          | apart     -> meet one two xs ys down up b (round + 1)
+      )
+  )
+
+let solve_stack :
+  bytes -> bytes -> slice u32 -> slice u32 -> mut (slice u8) -> mut (slice u32) ->
+    mut (slice u32) -> mut (vec box) -> () / alloc, fail oom, state, diverge :=
+  | one two first second kept down up stack -> match vec.pop stack with
+    | none   -> ()
+    | some b -> (
+      let row  := slide_down one two first second b.top b.left b.bottom b.right;
+      let low  := b.left + (row - b.top);
+      let last := slide_up one two first second b.bottom b.right row low;
+      let high := b.right - (b.bottom - last);
+      keep_marks kept b.top (slice.len first - 1 + b.left) (row - b.top);
+      keep_marks kept last (slice.len first - 1 + high) (b.bottom - last);
+      match (decide_bool (row = last), decide_bool (low = high)) with
+        | (true, _) -> solve_stack one two first second kept down up stack
+        | (_, true) -> solve_stack one two first second kept down up stack
+        | _ -> (
+          let inner := box (top := row, bottom := last, left := low, right := high);
+          clear_diag 0 (
+            inner.bottom - inner.top + (inner.right - inner.left) + 3
+          ) down up;
+          let (mr, mc) := meet one two first second down up inner 0;
+          let below := box (
+            top    := mr,
+            bottom := inner.bottom,
+            left   := mc,
+            right  := inner.right
+          );
+          let above := box (
+            top    := inner.top,
+            bottom := mr,
+            left   := inner.left,
+            right  := mc
+          );
+          match vec.push below stack with
+            | err _ -> fail (oom ())
+            | ok _  -> ();
+          match vec.push above stack with
+            | err _ -> fail (oom ())
+            | ok _  -> ();
+          solve_stack one two first second kept down up stack
+        )
+    )
+
+let gone_forward : bytes -> u32 -> u32 -> u32 / diverge :=
+  | data stop at when at < stop ∧ at < slice.len data -> (
+    match data[at] with
+      | 0 -> gone_forward data stop (at + 1)
+      | _ -> at
+  )
+  | _ _ at -> at
+
+let gather_changes :
+  bytes -> u32 -> u32 -> u32 -> mut (vec change) ->
+    () / alloc, fail oom, state, diverge :=
+  | data rows r c out -> (
+    let nr := gone_forward data rows r;
+    let nc := gone_forward data (slice.len data) c;
+    let _  := match (nr - r) + (nc - c) with
+      | 0 -> ()
+      | _ -> (
+        match vec.push (
+          change (
+            before := span (line := r,        count := nr - r),
+            after  := span (line := c - rows, count := nc - c),
+          )
+        ) out with
+          | err _ -> fail (oom ())
+          | ok _  -> ()
+      );
+    match nr < rows ∧ nc < slice.len data with
+      | true  -> gather_changes data rows (nr + 1) (nc + 1) out
+      | false -> ()
+  )
+
+let far : u32 -> u32 -> bool :=
+  | context gap when context < gap ∧ context < gap - context -> true
+  | _ _ -> false
+
+let myers_hunk_end : u32 -> slice change -> u32 -> u32 / diverge :=
+  | context changes idx when idx < slice.len changes ∧ idx + 1 < slice.len changes -> (
+    let last := changes[idx];
+    let next := changes[idx + 1];
+    match far context (next.before.line - (last.before.line + last.before.count)) with
+      | true  -> idx
+      | false -> myers_hunk_end context changes (idx + 1)
+  )
+  | _ _ idx -> idx
+
+let myers_ranged : u32 -> u32 -> mut (vec u8) -> () / alloc, fail oom, state, diverge :=
+  | ln 0 out     -> (
+    put_u32_rev ln out;
+    put_bytes (str.bytes ",0") out
+  )
+  | ln 1     out -> put_u32_rev (ln + 1) out
+  | ln count out -> (
+    put_u32_rev (ln + 1) out;
+    put_byte    44    out;
+    put_u32_rev count out
+  )
+
+let myers_body :
+  bytes -> bytes -> slice u32 -> slice u32 -> u32 -> u32 -> slice change -> u32 ->
+    u32 -> mut (vec u8) -> () / alloc, fail oom, state, diverge :=
+  | before after first second ln stop changes idx end_idx out
+    when idx ≤ end_idx ∧ idx < slice.len changes -> (
+      let c    := changes[idx];
+      let gone := c.before.line + c.before.count;
+      emit 32 before first ln c.before.line out;
+      emit 45 before first c.before.line gone out;
+      emit 43 after second c.after.line (c.after.line + c.after.count) out;
+      myers_body before after first second gone stop changes (idx + 1) end_idx out
+    )
+  | before _ first _ ln stop _ _ _ out -> emit 32 before first ln stop out
+
+let myers_hunks :
+  u32 -> bytes -> bytes -> slice u32 -> slice u32 -> slice change -> u32 ->
+    mut (vec u8) -> () / alloc, fail oom, state, diverge :=
+  | context before after first second changes idx out when idx < slice.len changes -> (
+    let end_idx := myers_hunk_end context changes idx;
+    let start   := changes[idx];
+    let last    := match end_idx < slice.len changes with
+      | true  -> changes[end_idx]
+      | false -> start;
+    let lead := minimum context start.before.line;
+    let stop := last.before.line + last.before.count;
+    let tail := minimum context (slice.len first - 1 - stop);
+    let top  := start.before.line - lead;
+    let left := start.after.line  - lead;
+    put_bytes (str.bytes "@@ -") out;
+    myers_ranged top (stop + tail - top) out;
+    put_bytes (str.bytes " +") out;
+    myers_ranged left (last.after.line + last.after.count + tail - left) out;
+    put_bytes (str.bytes " @@\n") out;
+    myers_body before after first second top (stop + tail) changes idx end_idx out;
+    myers_hunks context before after first second changes (end_idx + 1) out
+  )
+  | _ _ _ _ _ _ _ _ -> ()
+
+let myers_unified :
+  provider -> u32 -> bytes -> bytes -> bytes -> bytes -> mut (vec u8) ->
+    () / alloc, fail oom, state, diverge :=
+  | room context old_name before new_name after out -> (
+    let first   := mut (vec.empty_in room ());
+    let second  := mut (vec.empty_in room ());
+    let kept    := mut (vec.empty_in room ());
+    let down    := mut (vec.empty_in room ());
+    let up      := mut (vec.empty_in room ());
+    let stack   := mut (vec.empty_in room ());
+    let changes := mut (vec.empty_in room ());
+    starts_of before 0 first;
+    starts_of after  0 second;
+    let rows    := vec.len first  - 1;
+    let columns := vec.len second - 1;
+    fill_u8 (rows + columns) kept;
+    fill_u32 (rows + columns + 3) down;
+    match vec.append (vec.view down) up with
+      | ok _  -> ()
+      | err _ -> fail (oom ());
+    match vec.push (
+      box (top := 0, bottom := rows, left := 0, right := columns)
+    ) stack with
+      | ok _  -> ()
+      | err _ -> fail (oom ());
+    let flags := mut kept[0..vec.len kept];
+    let lower := mut down[0..vec.len down];
+    let upper := mut up[0..vec.len   up];
+    solve_stack before after (vec.view first) (vec.view second) flags lower upper stack;
+    gather_changes (vec.view kept) rows 0 rows changes;
+    match vec.len changes with
+      | 0 -> ()
+      | _ -> (
+        put_bytes (str.bytes "--- ") out;
+        put_bytes old_name out;
+        put_bytes (str.bytes "\n+++ ") out;
+        put_bytes new_name out;
+        put_byte 10 out;
+        myers_hunks context before after (vec.view first) (vec.view second) (
+          vec.view changes
+        ) 0 out
+      )
+  )
 
 let patch :
-  u32 -> (str, str) -> (str, str) -> string / alloc, fail oom, state, diverge :=
-  | n (a, old) (b, new) -> (
-    let room  := arena 4294967295;
+  provider -> u32 -> bytes -> bytes -> bytes -> bytes -> mut (vec u8) ->
+    () / alloc, fail oom, state, diverge :=
+  | room n a old b new out -> (
     let xs    := mut (vec.empty_in room ());
     let ys    := mut (vec.empty_in room ());
     let first := mut (vec.empty_in room ());
     let other := mut (vec.empty_in room ());
     let twice := mut (vec.empty_in room ());
-    vec.grow (capacity (str.len old) 64) clear first;
-    index (str.bytes old) 0 xs first twice;
+    let edits := mut (vec.empty_in room ());
+    vec.grow (capacity (slice.len old) 64) clear_word first;
+    index old 0 xs first twice;
     match align old new (vec.view xs) (vec.view first) (
       vec.view twice
-    ) 0 0 0 nil ys other with
-      | none -> diff.unified n (a, old) (b, new)
-      | some edits -> (
-        let page := mut (builder.empty_in room);
-        builder.add "--- "   page;
-        builder.add a        page;
-        builder.add "\n+++ " page;
-        builder.add b        page;
-        builder.add "\n"     page;
-        render n old new (vec.view xs) (vec.view ys) edits page;
-        builder.text page
+    ) 0 0 0 edits ys other with
+      | false -> myers_unified room n a old b new out
+      | true  -> (
+        put_bytes (str.bytes "--- ") out;
+        put_bytes a out;
+        put_bytes (str.bytes "\n+++ ") out;
+        put_bytes b  out;
+        put_byte  10 out;
+        render n old new (vec.view xs) (vec.view ys) (vec.view edits) 0 out
       )
   )
 
@@ -376,69 +1020,104 @@ let compare :
   | _ _ _ _ old new
     when text.has "\n" (string.view old) ∨ text.has "\n" (string.view new) ->
       trouble "line break in label"
-  | context brief a b old new -> match read a with
-    | err cause -> trouble "${a}: ${host.reason cause}"
-    | ok before ->
-      match (text.equal "-" (string.view a), text.equal "-" (string.view b)) with
-        | (true, true) -> host.success
-        | _ -> match read b with
-          | err cause -> trouble "${b}: ${host.reason cause}"
-          | ok after when text.equal (string.view before) (string.view after) ->
-            host.success
-          | ok _ when brief -> write "Files ${old} and ${new} differ\n" (host.failure 1)
-          | ok after ->
-            write (
-              patch context (
-                string.view old,
-                string.view before
-              ) (string.view new, string.view after)
-            ) (host.failure 1)
+  | context brief a b old new -> (
+    let room   := arena 4294967295;
+    let before := mut (vec.empty_in room ());
+    match read_into_vec a before with
+      | err cause -> trouble "${a}: ${host.reason cause}"
+      | ok _ ->
+        match (text.equal "-" (string.view a), text.equal "-" (string.view b)) with
+          | (true, true) -> host.success
+          | _ -> (
+            let after := mut (vec.empty_in room ());
+            match read_into_vec b after with
+              | err cause -> trouble "${b}: ${host.reason cause}"
+              | ok _ -> match bytes_equal (vec.view before) (vec.view after) with
+                | true -> host.success
+                | false when brief ->
+                  write_str "Files ${old} and ${new} differ\n" (host.failure 1)
+                | false -> (
+                  let out := mut (vec.empty_in room ());
+                  patch room context (str.bytes (string.view old)) (vec.view before) (
+                    str.bytes (string.view new)
+                  ) (vec.view after) out;
+                  write_bytes (vec.view out) (host.failure 1)
+                )
+          )
+  )
 
 let run :
-  u32 -> bool -> list string -> list string ->
+  u32 -> bool -> slice string -> slice string ->
     host.exit / alloc, fail oom, io, fs.read, state, diverge :=
-  | context brief labels (cons (b, cons (a, nil))) -> (
-    match labels with
-      | nil             -> compare context brief a b a   b
-      | cons (old, nil) -> compare context brief a b old b
-      | cons (new, cons (old, nil)) -> compare context brief a b old new
-      | _                           -> trouble "too many labels"
+  | context brief labels files when slice.len files = 2 -> (
+    let a := ref files[0];
+    let b := ref files[1];
+    match slice.len labels with
+      | 0 -> compare context brief a b a b
+      | 1 -> compare context brief a b (ref labels[0]) b
+      | 2 -> compare context brief a b (ref labels[0]) (ref labels[1])
+      | _ -> trouble "too many labels"
   )
   | _ _ _ _ -> trouble usage
 
 let parse :
-  u32 -> bool -> bool -> list string -> list string -> list string ->
+  u32 -> u32 -> bool -> bool -> mut (vec string) -> mut (vec string) ->
     host.exit / alloc, fail oom, io, fs.read, state, diverge :=
-  | context brief _ labels files nil -> run context brief labels files
-  | n q false labels files (cons (word, rest)) ->
-    parse n q false labels (cons (word, files)) rest
-  | n q true labels files (cons (word, rest))  -> match word with
-    | "--help"    -> write usage host.success
-    | "-h"        -> write usage host.success
-    | "--"        -> parse n q    false labels files rest
-    | "-u"        -> parse n q    true  labels files rest
-    | "--unified" -> parse n q    true  labels files rest
-    | "-q"        -> parse n true true  labels files rest
-    | "--brief"   -> parse n true true  labels files rest
-    | "-U" -> (
-      match rest with
-        | nil -> trouble "missing context"
-        | cons (count, tail) -> match u32.parse (string.view count) with
-          | err _   -> trouble "invalid context: ${count}"
-          | ok size -> parse size q true labels files tail
+  | idx context brief opts labels files -> match host.argument idx with
+    | none -> run context brief (vec.view labels) (vec.view files)
+    | some word when opts = false -> (
+      match vec.push word files with
+        | err _ -> fail (oom ())
+        | ok _  -> parse (idx + 1) context brief false labels files
     )
-    | flag
-      when text.equal "--label" (string.view flag)
-        ∨ text.equal "-L" (string.view flag) -> (
-          match rest with
-            | nil               -> trouble "missing label"
-            | cons (name, tail) -> parse n q true (cons (name, labels)) files tail
-        )
-    | "-" -> parse n q true labels (cons ("-", files)) rest
-    | file when text.starts "-" (string.view file) -> trouble "unknown option: ${file}"
-    | file -> parse n q true labels (cons (file, files)) rest
+    | some word -> match word with
+      | "--help"    -> write_str usage host.success
+      | "-h"        -> write_str usage host.success
+      | "--"        -> parse (idx + 1) context brief false labels files
+      | "-u"        -> parse (idx + 1) context brief true  labels files
+      | "--unified" -> parse (idx + 1) context brief true  labels files
+      | "-q"        -> parse (idx + 1) context true  true  labels files
+      | "--brief"   -> parse (idx + 1) context true  true  labels files
+      | "-U" -> (
+        match host.argument (idx + 1) with
+          | none -> trouble "missing context"
+          | some count -> match u32.parse (string.view count) with
+            | err _   -> trouble "invalid context: ${count}"
+            | ok size -> parse (idx + 2) size brief true labels files
+      )
+      | flag
+        when text.equal "--label" (string.view flag)
+          ∨ text.equal "-L" (string.view flag) -> (
+            match host.argument (idx + 1) with
+              | none -> trouble "missing label"
+              | some name -> (
+                match vec.push name labels with
+                  | err _ -> fail (oom ())
+                  | ok _  -> parse (idx + 2) context brief true labels files
+              )
+          )
+      | "-" -> (
+        match vec.push "-" files with
+          | err _ -> fail (oom ())
+          | ok _  -> parse (idx + 1) context brief true labels files
+      )
+      | file when text.starts "-" (string.view file) ->
+        trouble "unknown option: ${file}"
+      | file -> (
+        match vec.push file files with
+          | err _ -> fail (oom ())
+          | ok _  -> parse (idx + 1) context brief true labels files
+      )
+
+let start : () -> host.exit / alloc, fail oom, io, fs.read, state, diverge :=
+  | () -> (
+    let room   := arena 65536;
+    let labels := mut (vec.empty_in room ());
+    let files  := mut (vec.empty_in room ());
+    parse 0 3 false true labels files
+  )
 
 let main :=
-  | () -> match with attempt (parse 3 false true nil nil (host.arguments ())) with
+  | () -> match with attempt (start ()) with
     | ok status -> status
     | err _     -> trouble "out of memory"

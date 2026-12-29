@@ -176,6 +176,18 @@ class DiffTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.invoke("-q", "a", name, data=b"\xff", status=2)
 
+    def test_simd_utf8_and_span_equality_boundaries(self):
+        # Verify SIMD ASCII/UTF-8 check catches invalid bytes past 64-byte chunks
+        # and accepts valid multi-byte UTF-8 past 64-byte chunks.
+        (self.root / "bad_tail").write_bytes(b"a" * 70 + b"\xff\n")
+        self.invoke("-q", "a", "bad_tail", status=2)
+        pad = b"x" * 70 + "日本語\n".encode()
+        (self.root / "u1").write_bytes(pad * 80)
+        (self.root / "u2").write_bytes(pad * 64 + b"changed\n" + pad * 15)
+        out = self.invoke("-U", "0", "u1", "u2")
+        self.assertIn(b"-x" + b"x" * 69, out)
+        self.assertIn(b"+changed\n", out)
+
 
 if __name__ == "__main__":
     unittest.main()
