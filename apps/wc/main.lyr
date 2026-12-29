@@ -170,7 +170,7 @@ let blocks :
         | 0 -> (0, false)
         | _ -> word_count n 0 (
           match inside with
-            | true  -> 1
+            | true  -> 0x80
             | false -> 0
         ) block;
       let (width, last) := match mask & longest with
@@ -239,17 +239,18 @@ let tail_lines : u32 -> u32 -> bytes -> u32 :=
   | _ n _ -> n
 
 // In the C locale, whitespace is a space or a byte in [9, 14).
-// Adding 128 minus each bound tests both thresholds independently.
+// For a seven-bit byte b, 136 - b sets bit 7 below 9 and b + 114 sets it
+// from 14 onwards. Neither operation carries or borrows across bytes.
 let solid : u64 -> u64 :=
   | x -> (
     let ascii    := x & low_bits;
-    let between  := (ascii + 0x7777777777777777) ^ (ascii + 0x7272727272727272);
-    let controls := (between & (x ^ high_bits) & high_bits) >> 7;
-    nonzero (x ^ 0x2020202020202020) & (ones ^ controls)
+    let outside  := (0x8888888888888888 - ascii) | (ascii + 0x7272727272727272);
+    let nonspace := (ascii ^ 0x2020202020202020) + low_bits;
+    ((nonspace & outside) | x) & high_bits
   )
 
 let starts : u64 -> u64 -> u64 :=
-  | now first -> now & (((now << 8) | first) ^ ones)
+  | now first -> (now & (((now << 8) | first) ^ high_bits)) >> 7
 
 let word_count : u32 -> u32 -> u64 -> bytes -> (u32, bool) :=
   | left n first data when 31 < left ∧ 31 < slice.len data -> (
@@ -270,7 +271,7 @@ let word_count : u32 -> u32 -> u64 -> bytes -> (u32, bool) :=
     );
     word_count (left - 32) (n + total_bits hits) (d >> 56) data[32..slice.len data]
   )
-  | _ n first data -> tail_words 0 n (decide_bool (first = 1)) data
+  | _ n first data -> tail_words 0 n (decide_bool (first = 0x80)) data
 
 let tail_words : u32 -> u32 -> bool -> bytes -> (u32, bool) :=
   | i n inside data when i < slice.len data -> (

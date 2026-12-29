@@ -62,6 +62,20 @@ class Counts(unittest.TestCase):
                     self.run_wc("-w", data=data), f"{len(data.split())}\n".encode()
                 )
 
+    def test_word_masks_around_c_locale_whitespace(self):
+        # Isolate each byte both between spaces and inside a word. Non-ASCII
+        # bytes whose low seven bits spell whitespace must stay in the word.
+        for value in (8, 9, 10, 11, 12, 13, 14, 31, 32, 33):
+            for byte in (value, value | 128):
+                x = bytes([byte])
+                for sample in (b" " + x + b" ", b" a" + x + b"b "):
+                    data = sample * (65536 // len(sample) + 1)
+                    with self.subTest(sample=sample):
+                        self.assertEqual(
+                            self.run_wc("-w", data=data),
+                            f"{len(data.split())}\n".encode(),
+                        )
+
     def test_alternating_words_and_high_bytes(self):
         for size in (7, 8, 9, 65535, 65536, 65537):
             data = (b"x y\tz\x0b\x89\r\x8a\x0c\xa0\n" * 6000)[:size]

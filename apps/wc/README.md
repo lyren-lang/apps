@@ -31,6 +31,12 @@ byte contributes at most one hit, so adding the four groups before summing
 their hits cannot carry into a neighbouring byte. The last byte's word
 state passes to the next group, the short tail and the next read.
 
+For word counts, each byte's high bit records whether it belongs to a word.
+Testing the seven low bits for space and for the range from tab to carriage
+return leaves the original high bit free to mark all non-ASCII bytes as word
+characters. Combining each mask with the previous byte's state leaves one hit
+for each run, including runs that span two reads.
+
 For line counts, XOR with LF maps a match to zero. On an ASCII block
 adding 127 to each byte sets its high bit exactly when it was non-zero.
 If any byte has its high bit set, the counter masks it before adding,
