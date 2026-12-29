@@ -32,3 +32,9 @@ full paths, combine short flags or search multiple roots. Use `--help` for
 supported options. A completed search exits 0 even without matches.
 I/O failures stop the search with status 1. Invalid arguments and malformed
 expressions exit 2.
+
+The walk resolves type filters once per search and prepares a path prefix
+once per directory. It builds full paths only for metadata lookups, queued
+directories and output. Output is batched within a directory
+and flushed after a complete line reaches the 64 KiB threshold, before
+metadata lookups and before reading another directory.

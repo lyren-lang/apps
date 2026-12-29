@@ -9,14 +9,16 @@ let env.core.(
 )
 let env.std.(
   fs, fs.path,
-  host.(arguments, exit, failure, io_error, print, reason, success, warn),
+  host.(arguments, exit, failure, io_error, print, reason, success, warn, write_output),
   list.(list, nil, cons, any),
-  num.u32, regex, text, text.ascii,
+  num.u32, regex, text, text.ascii, text.builder,
 )
 
-let space := arena 4000000
+let space        := arena 4000000
 
-let help  := """
+let output_space := arena 1048576
+
+let help := """
   Usage: lfd [OPTIONS] [PATTERN [ROOT]]
   Search basenames with a regular expression (ASCII smart case).
     -t, --type f|d|l    files, directories or symlinks (repeatable)
@@ -96,9 +98,12 @@ let start :
   | _ _ _ _ _ -> bad "expected one pattern and one root"
 
 let filters := (
-  hidden    : bool,
-  kind      : list string,
-  extension : list string
+  hidden      : bool,
+  files       : bool,
+  directories : bool,
+  links       : bool,
+  others      : bool,
+  extension   : list string
 )
 
 let search :
@@ -110,7 +115,14 @@ let search :
     let form        := match insensitive with
       | true  -> "(?i)${pat}"
       | false -> "${pat}";
-    let rules := filters (hidden := hidden, kind := kind, extension := ext);
+    let rules := filters (
+      hidden      := hidden,
+      files       := accepts kind fs.file,
+      directories := accepts kind fs.directory,
+      links       := accepts kind fs.symlink,
+      others      := accepts kind fs.other,
+      extension   := ext
+    );
     match with (attempt regex.problem) (regex.parse_in space (string.view form)) with
       | err issue -> (
         let offset := match insensitive ∧ 3 < issue.at with
@@ -120,7 +132,11 @@ let search :
         bad "${regex.message original}"
       )
       | ok re     ->
-        match with (attempt io_error) (walk rules re (cons ((root, depth), nil))) with
+        match with (
+          attempt io_error
+        ) (
+          walk rules re (cons ((root, depth), nil)) (builder.empty_in output_space)
+        ) with
           | ok _ -> success
           | err cause -> (
             warn "lfd: ${reason cause}";
@@ -134,49 +150,70 @@ let contents : ref string -> result fs.listing io_error / fs.read :=
     | _  -> fs.read_dir dir
 
 let walk :
-  ref filters -> regex.regex -> list (string, u32) ->
+  ref filters -> regex.regex -> list (string, u32) -> builder.builder ->
     () / alloc, fail oom, fail io_error, io, fs.read, state, diverge :=
-  | _ _ nil -> ()
-  | rules re (cons ((dir, depth), more)) -> match contents dir with
+  | _ _ nil _ -> ()
+  | rules re (cons ((dir, depth), more)) buffer -> match contents dir with
     | err cause -> fail cause
     | ok found  -> match depth with
-      | 0 -> walk rules re more
+      | 0 -> walk rules re more buffer
       | _ -> (
-        let (next, pending) := fs.entries (
-          visit rules (string.view dir) depth
-        ) (re, more) found;
-        walk rules next pending
+        let prefix := path.join "" (string.view dir);
+        let (next, pending, output) := fs.entries (
+          visit rules (string.view prefix) depth
+        ) (re, more, buffer) found;
+        let page := mut output;
+        flush page;
+        walk rules next pending page
       )
 
+let flush : mut builder.builder -> () / io, state, fail io_error :=
+  | page when builder.is_empty page -> ()
+  | page -> match write_output (str.bytes (builder.view page)) with
+    | ok _      -> builder.clear page
+    | err cause -> fail cause
+
 let visit :
-  ref filters -> str -> u32 -> (regex.regex, list (string, u32)) -> fs.file_type ->
-    str ->
-    (regex.regex, list (string, u32))
+  ref filters -> str -> u32 -> (regex.regex, list (string, u32), builder.builder) ->
+    fs.file_type -> str ->
+    (regex.regex, list (string, u32), builder.builder)
       / alloc, fail oom, fail io_error, io, fs.read, state, diverge :=
   | rules _ _ acc _ name when ¬rules.hidden ∧ text.starts "." name -> acc
-  | rules dir depth (re, more) hint name -> (
-    let child := path.join name dir;
-    let kind  := match hint with
+  | rules prefix depth (re, more, output) hint name -> (
+    let page := mut output;
+    let kind := match hint with
       | fs.other -> (
-        match fs.symlink_metadata child with
+        flush page;
+        match fs.symlink_metadata "${prefix}${name}" with
           | ok info   -> info.kind
           | err cause -> fail cause
       )
       | _        -> hint;
+    let allowed := match kind with
+      | fs.file      -> rules.files
+      | fs.directory -> rules.directories
+      | fs.symlink   -> rules.links
+      | _            -> rules.others;
     let x := mut re;
-    match accepts rules.kind kind ∧ extension rules.extension name ∧ regex.occurs name x with
+    match allowed ∧ extension rules.extension name ∧ regex.occurs name x with
       | false -> ()
       | true  -> (
-        let tail := match kind with
-          | fs.directory -> "/"
-          | _            -> "";
-        match print "${child}${tail}\n" with
-          | ok _      -> ()
-          | err cause -> fail cause
+        builder.add prefix page;
+        builder.add name   page;
+        match kind with
+          | fs.directory -> builder.add "/\n" page
+          | _            -> builder.add "\n"  page;
+        match builder.len page < 65536 with
+          | true  -> ()
+          | false -> flush page
       );
     match kind with
-      | fs.directory when 1 < depth -> (x, cons ((child, depth - 1), more))
-      | _                           -> (x, more)
+      | fs.directory when 1 < depth -> (
+        x,
+        cons (("${prefix}${name}", depth - 1), more),
+        page
+      )
+      | _                           -> (x, more, page)
   )
 
 let accepts : ref (list string) -> fs.file_type -> bool :=

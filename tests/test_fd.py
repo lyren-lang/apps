@@ -105,6 +105,50 @@ class FinderTests(unittest.TestCase):
         self.assertEqual(self.paths("-H", "--no-hidden", "old|private"), [])
         self.assertEqual(self.paths("-H", "-e", "log", r"^\."), ["src/.private.log"])
 
+    def test_rejected_directories_still_lead_to_matching_files(self):
+        self.assertEqual(
+            self.invoke("-t", "f", "-e", "log", "^part", "./src//"),
+            "./src//deep/part09.Log\n",
+        )
+        self.assertEqual(
+            self.invoke("-d", "1", "-t", "f", "-e", "log", "^part", "./src//"),
+            "",
+        )
+
+    def test_special_entry_and_repeated_types(self):
+        os.mkfifo(self.root / "pipe.log")
+        self.assertEqual(self.invoke("-e", "log", "^pipe"), "pipe.log\n")
+        self.assertEqual(self.invoke("-t", "f", "-t", "d", "-t", "l", "^pipe"), "")
+        self.assertEqual(self.invoke("-t", "l", "-t", "l", "^up$"), "src/deep/up\n")
+
+    def test_traversal_order_and_embedded_newline(self):
+        (self.root / "line\nbreak").touch()
+        self.assertEqual(
+            self.invoke("^line|^deep$|^part09"),
+            "line\nbreak\nsrc/deep/\nsrc/deep/part09.Log\n",
+        )
+
+    def test_output_across_multiple_writes(self):
+        folder = self.root / "many"
+        folder.mkdir()
+        names = [f"{n:04}-" + "雪" * 60 for n in range(400)]
+        for name in names:
+            (folder / name).touch()
+        self.assertEqual(self.paths(".", "many"), ["many/" + name for name in names])
+
+    def test_write_failure(self):
+        with open(os.devnull, "rb") as read_only:
+            result = subprocess.run(
+                [LFD],
+                cwd=self.root,
+                stdout=read_only,
+                stderr=subprocess.PIPE,
+                timeout=10,
+                check=False,
+            )
+        self.assertEqual(result.returncode, 1)
+        self.assertTrue(result.stderr.startswith(b"lfd: "))
+
     def test_invalid_roots(self):
         for root in ("missing", "note.txt", ""):
             with self.subTest(root=root):
