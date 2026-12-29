@@ -431,16 +431,22 @@ let scan_fields :
       | _   -> fail "object delimiter"
   )
 
-let record : u32 -> str -> mut (vec span) -> (u64, u32) / fail string, state, diverge :=
-  | at s table -> (
-    let data := str.bytes s;
-    expect 123 at data;
-    let from := solid (at + 1) data;
-    match byte from data with
+let record :
+  u32 -> bool -> str -> mut (vec span) -> (u64, u32) / fail string, state, diverge :=
+  | at whole s table -> (
+    let data  := str.bytes s;
+    let start := solid at data;
+    expect 123 start data;
+    let from := solid (start + 1) data;
+    let (seen, end) := match byte from data with
       | 125 -> (0, from + 1)
       | _   -> match with (attempt bounds) (scan_fields 0 from s table) with
         | ok pair -> pair
-        | err _   -> fail "slot"
+        | err _   -> fail "slot";
+    let next := solid end data;
+    match whole with
+      | true when next < str.len s -> fail "trailing data"
+      | _                          -> (seen, next)
   )
 
 let find_span : str -> str -> u64 -> ref (vec span) -> option span / fail string :=
@@ -502,36 +508,31 @@ let render :
   )
   | _ _ _ _ _ _ -> fail "pipeline"
 
-let row : str -> mut (vec span) -> u64 / fail string, state, diverge :=
-  | s table -> (
-    let data := str.bytes s;
-    let (seen, end) := record (solid 0 data) s table;
-    match solid end data with
-      | at when at = str.len s -> seen
-      | _                      -> fail "trailing data"
-  )
+let format := (
+  | document
+  | json_line
+)
 
-let line :
-  ref mode -> ref (list stage) -> bool -> mut (vec span) -> mut builder.builder -> () ->
-    str -> () / io, state, alloc, fail oom, fail string, diverge :=
-  | m steps true table page () s -> (
-    match with (attempt string) (row s table) with
-      | ok seen -> (
+let input :
+  ref mode -> ref (list stage) -> bool -> format -> mut (vec span) ->
+    mut builder.builder -> () -> str ->
+    () / io, state, alloc, fail oom, fail string, diverge :=
+  | m steps true form table page () s  -> (
+    match with (attempt string) (record 0 true s table) with
+      | ok (seen, _) -> (
         render m steps s seen table page;
         drain page
       )
-      | err _   -> line m steps false table page () s
+      | err _ -> input m steps false form table page () s
   )
-  | m steps _ _ page () s -> match text.trim_start s with
+  | m steps _ document table page () s -> (
+    match with (attempt string) (read_json s) with
+      | ok x  -> run m steps x page
+      | err _ -> text.lines (input m steps (simple steps) json_line table page) () s
+  )
+  | m steps _ json_line _ page () s    -> match text.trim_start s with
     | "" -> ()
     | _  -> run m steps (read_json s) page
-
-let fallback :
-  ref mode -> ref (list stage) -> str -> mut (vec span) -> mut builder.builder ->
-    () / io, state, alloc, fail oom, fail string, diverge :=
-  | m steps s table page -> match with (attempt string) (read_json s) with
-    | ok x  -> run m steps x page
-    | err _ -> text.lines (line m steps (simple steps) table page) () s
 
 // Once a page fills, validate the rest before writing any part of the array.
 // Resume at the first unrendered item only after the closing bracket.
@@ -546,7 +547,7 @@ let items :
     mut builder.builder -> phase / io, state, alloc, fail oom, fail string, diverge :=
   | m steps s from status table page -> (
     let data := str.bytes s;
-    let (seen, end) := record (solid from data) s table;
+    let (seen, next) := record from false s table;
     let progress := match status with
       | paused _ -> status
       | pending when 65536 ≤ builder.len page -> paused from
@@ -557,7 +558,6 @@ let items :
           | _       -> ();
         status
       );
-    let next := solid end data;
     match byte next data with
       | 93 -> (
         match solid (next + 1) data with
@@ -585,10 +585,10 @@ let execute :
           | ok _  -> ()
           | err _ -> (
             builder.clear page;
-            fallback m steps s table page
+            input m steps (simple steps) document table page () s
           )
       )
-      | _ -> fallback m steps s table page
+      | _ -> input m steps (simple steps) document table page () s
   )
 
 let process :

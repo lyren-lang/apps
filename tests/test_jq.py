@@ -249,6 +249,24 @@ class JqTests(unittest.TestCase):
                 data = b'{"x":' + number + b',"ignore":true}'
                 self.assertEqual(self.invoke(".x", data=data), number + b"\n")
 
+    def test_single_record_and_line_dispatch(self):
+        query = "select(.id >= 7) | {name, missing}"
+        record = b' \n{\n  "id": 7,\r\n  "name": "ok", "active": true\n} \t\r\n'
+        expected = b'{"name":"ok","missing":null}\n'
+        self.assertEqual(self.invoke("-c", query, data=record), expected)
+        self.assertEqual(
+            self.invoke("-c", query, data=record + b"! ", success=False), b""
+        )
+        rows = b'{"id":7,"name":"ok"}\n{"name":"skip"}\n{"id":7,"name":"o\\u006b"}'
+        self.assertEqual(self.invoke("-c", query, data=rows), expected * 2)
+        data = b'{"name":"' + b"x" * 65536 + b'"}'
+        self.assertEqual(self.invoke("-r", ".name", data=data), b"x" * 65536 + b"\n")
+        self.assertEqual(self.invoke(".name", data=data + b"{}", success=False), b"")
+
+    def test_late_filter_error_does_not_replay_the_document(self):
+        data = b'[{"a":{"x":1}}, {"a":false}]'
+        self.assertEqual(self.invoke(".[] | .a.x", data=data, success=False), b"1\n")
+
     def test_reused_fields_and_fallback_boundary(self):
         data = b'{"abcde":1}\n{}\n{"axcye":2}\n{"abcde":"a\\tb"}\n'
         self.assertEqual(
