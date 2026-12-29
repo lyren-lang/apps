@@ -350,12 +350,15 @@ let byte : u32 -> bytes -> u8 :=
   | _ _ -> 0
 
 let solid : u32 -> bytes -> u32 / diverge :=
-  | at data -> match byte at data with
-    | 32 -> solid (at + 1) data
-    | 9  -> solid (at + 1) data
-    | 10 -> solid (at + 1) data
-    | 13 -> solid (at + 1) data
-    | _  -> at
+  | at data when at < slice.len data ∧ data[at] ≤ 32 -> (
+    match data[at] with
+      | 32 -> solid (at + 1) data
+      | 9  -> solid (at + 1) data
+      | 10 -> solid (at + 1) data
+      | 13 -> solid (at + 1) data
+      | _  -> at
+  )
+  | at _ -> at
 
 let closing : u32 -> bytes -> u32 / fail string, diverge :=
   | at data when at < slice.len data -> (
@@ -472,48 +475,49 @@ let records :
       | _  -> fail "array delimiter"
   )
 
+let selection := (
+  items  : bool,
+  wanted : u64
+)
+
+let plan : ref (list stage) -> selection :=
+  | cons (each nil, rest) -> selection (items := true,  wanted := required rest)
+  | steps                 -> selection (items := false, wanted := required steps)
+
 let array_records :
-  ref (list stage) -> u32 -> str ->
-    (json.json, u32) / alloc, fail oom, fail string, diverge :=
-  | rest at s -> (
-    let data := str.bytes s;
-    let bits := required rest;
-    match bits with
-      | 0 -> fail "whole items"
-      | _ -> ();
+  u64 -> u32 -> str -> (json.json, u32) / alloc, fail oom, fail string, diverge :=
+  | bits at s -> (
     let items : list json.json := mut nil;
-    let end := records bits (solid (at + 1) data) s items;
+    let end := records bits (solid (at + 1) (str.bytes s)) s items;
     (json.items items, end)
   )
 
-let selective :
-  ref (list stage) -> str -> json.json / alloc, fail oom, fail string, diverge :=
-  | steps s -> (
+let selective : selection -> str -> json.json / alloc, fail oom, fail string, diverge :=
+  | need s -> (
     let data := str.bytes s;
     let at   := solid 0 data;
-    let (x, end) := match steps with
-      | cons (each nil, rest) when byte at data = 91 -> (array_records rest at s)
-      | _ -> match required steps with
-        | 0    -> fail "whole input"
-        | bits -> record bits at s;
+    let (x, end) := match need.items with
+      | false -> record need.wanted at s
+      | true when byte at data = 91 -> array_records need.wanted at s
+      | true -> fail "array";
     let last := solid end data;
     match decide_bool (last = str.len s) with
       | true  -> x
       | false -> fail "trailing data"
   )
 
-let decode :
-  ref (list stage) -> str -> json.json / alloc, fail oom, fail string, diverge :=
-  | steps s -> match with (attempt string) (selective steps s) with
+let decode : selection -> str -> json.json / alloc, fail oom, fail string, diverge :=
+  | need s when need.wanted = 0 -> read_json s
+  | need s -> match with (attempt string) (selective need s) with
     | ok x  -> x
     | err _ -> read_json s
 
 let line :
-  ref mode -> ref (list stage) -> mut builder.builder -> () -> str ->
+  ref mode -> ref (list stage) -> selection -> mut builder.builder -> () -> str ->
     () / io, state, alloc, fail oom, fail string, diverge :=
-  | m steps page () s -> match text.trim s with
+  | m steps need page () s -> match text.trim_start s with
     | "" -> ()
-    | _  -> run m steps (decode steps s) page
+    | _  -> run m steps (decode need s) page
 
 let process :
   ref mode -> ref (list stage) -> str ->
@@ -521,10 +525,11 @@ let process :
   | m steps s -> (
     let room    := arena 4294967295;
     let page    := mut (builder.empty_in room);
+    let need    := plan steps;
     let outcome := with attempt string
-      match with (attempt string) (decode steps s) with
+      match with (attempt string) (decode need s) with
         | ok x  -> run m steps x page
-        | err _ -> text.lines (line m steps page) () s;
+        | err _ -> text.lines (line m steps need page) () s;
     flush page;
     match outcome with
       | ok _        -> ()

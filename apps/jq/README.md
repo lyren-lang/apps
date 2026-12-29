@@ -27,9 +27,9 @@ single document first, then processes non-blank lines individually.
 Duplicate input keys and nesting beyond 128 levels are
 rejected. Errors can follow output from earlier records.
 
-For field lookups and projections, ljq can decode records selectively,
-including records visited by array iteration. It checks every field but
-only builds values for names that might be needed. Escapes, nested
+For field lookups and projections, ljq decides once per input which names
+the filter can use. It checks every field in each record, including array
+items, but only builds values for names that might be needed. Escapes, nested
 values, possible duplicate keys and numbers outside the simple integer
 case send the document or line to the standard JSON decoder. A complete
 array must parse before any of its results are written.

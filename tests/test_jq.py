@@ -191,6 +191,18 @@ class JqTests(unittest.TestCase):
             self.invoke(".x", data=b'{"skip":"' + b"a" * 131072 + b'","x":0}'), b"0\n"
         )
 
+    def test_whitespace_and_repeated_selection(self):
+        records = (
+            b'{"x":1,"y":false}\n \t\r\n'
+            b' { "y" : 0 ,\t"x"\r : 2 } \n{"x":3,"extra":[null]}'
+        )
+        self.assertEqual(self.invoke("select(.x > 1) | .x", data=records), b"2\n3\n")
+        arrays = b'[{"x":1}]\n[{"x":2},{"x":3}]\n'
+        self.assertEqual(self.invoke(".[] | .x", data=arrays), b"1\n2\n3\n")
+        for control in (b"\0", b"\v", b"\f", b"\x1f"):
+            bad = b'{"x":1,' + control + b'"y":2}'
+            self.assertEqual(self.invoke(".x", data=bad, success=False), b"")
+
     def test_colliding_names_and_integer_boundaries(self):
         data = b'{"abcde":1,"axcye":2}'
         self.assertEqual(self.invoke(".axcye", data=data), b"2\n")
