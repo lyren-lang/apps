@@ -149,14 +149,18 @@ let walk :
     | fs.directory -> (
       match fs.read_dir name with
         | err cause -> error "${name}: ${reason cause}"
-        | ok found  ->
-          fs.entries (child count search re s out (string.view name)) (failure 1) found
+        | ok found  -> (
+          let prefix := path.join "" (string.view name);
+          fs.entries (
+            child count search re s out (string.view prefix)
+          ) (failure 1) found
+        )
     )
     | fs.file -> (
-      let prefix := match nested with
+      let prefix := match nested ∧ ¬count with
         | true  -> "${name}:"
         | false -> "";
-      finish count prefix name (fs.open name (read_file count search re s out prefix))
+      finish count nested name (fs.open name (read_file count search re s out prefix))
     )
     | _ when nested -> failure 1
     | _             -> error "${name}: expected a regular file or directory"
@@ -166,7 +170,7 @@ let child :
     exit -> fs.file_type -> str ->
     exit / alloc, fail oom, fs.read, io, state, diverge :=
   | count search re s out parent status kind name ->
-    match walk count search re s out true kind (path.join name parent) with
+    match walk count search re s out true kind "${parent}${name}" with
       | failure 1 -> status
       | failure _ -> failure 2
       | success   -> match status with
@@ -177,7 +181,7 @@ let stdin :
   bool -> matcher -> mut compiled -> mut (vec u8) -> mut builder.builder ->
     exit / alloc, fail oom, io, state, diverge :=
   | count search re s out -> (
-    finish count "" "stdin" (lines count search re "" read_input_into 0 0 s out)
+    finish count false "stdin" (lines count search re "" read_input_into 0 0 s out)
   )
 
 let read_file :
@@ -219,11 +223,14 @@ let emit :
       | _                -> ok n
   )
 
-let finish : bool -> ref string -> ref string -> result u64 io_error -> exit / io :=
+let finish : bool -> bool -> ref string -> result u64 io_error -> exit / io :=
   | _ _ name (err cause) -> error "${name}: ${reason cause}"
   | _ _ _ (ok 0)         -> failure 1
-  | true prefix _ (ok n) -> (
-    match print "${prefix}${n}\n" with
+  | true nested name (ok n) -> (
+    let message := match nested with
+      | true  -> "${name}:${n}\n"
+      | false -> "${n}\n";
+    match print message with
       | ok _      -> success
       | err cause -> error (reason cause)
   )
