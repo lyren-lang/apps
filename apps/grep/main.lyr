@@ -430,22 +430,28 @@ let singleton : u32 -> option u8 -> u32 -> ref code -> option u8 / diverge :=
 let half : u8 -> u8 -> u8 -> u8 -> u32 :=
   | a b c d -> (u32 a | (u32 b << 8) | (u32 c << 16) | (u32 d << 24))
 
-let next_byte : bytes -> u32 -> u8 -> u32 :=
+// For an ASCII target, subtracting one marks equal ASCII bytes. For a
+// non-ASCII target every ASCII byte differs in bit 7. Subtracting 128
+// clears that bit so only the original non-ASCII bytes stop the scan.
+let bias : u8 -> u64 :=
+  | c -> 0x0101010101010101 + u64 (u32 c >> 7) * 0x7f7f7f7f7f7f7f7f
+
+let next_byte : bytes -> u32 -> u8 -> u32 / diverge :=
   | data i mark when i < slice.len data ∧ ((data[i] = mark) ∨ (127 < data[i])) -> i
   | data i mark when i < slice.len data ->
-    locate (slice.len data - i) data[i..slice.len data] i (
-      u64 mark * 0x0101010101010101
-    )
+    locate data[i..slice.len data] i (u64 mark * 0x0101010101010101) (bias mark)
   | data _ _ -> slice.len data
 
 // Only skip ASCII. Every other line still needs UTF-8 validation, even
 // when the pattern cannot match. A borrow may mark a later byte too,
 // but in little-endian order the first marked byte is always exact.
-let marked : u64 -> u32 -> u32 -> u64 :=
-  | pattern a b -> (
+let marked : u64 -> u64 -> u64 -> u64 :=
+  | word difference amount -> ((difference - amount) | word) & 0x8080808080808080
+
+let single_mask : u64 -> u64 -> u32 -> u32 -> u64 :=
+  | pattern amount a b -> (
     let word := u64 a | (u64 b << 32);
-    let x    := word ^ pattern;
-    (((x - 0x0101010101010101) & (x ^ 0x8080808080808080)) | word) & 0x8080808080808080
+    marked word (word ^ pattern) amount
   )
 
 let index_of : u64 -> u32 :=
@@ -455,21 +461,21 @@ let index_of : u64 -> u32 :=
     u32 (((first * 0x0001020304050607) >> 56) & 7)
   )
 
-let locate : u32 -> bytes -> u32 -> u64 -> u32 :=
-  | left data i pattern when 15 < left ∧ 15 < slice.len data -> (
-    match marked pattern (half data[0] data[1] data[2] data[3]) (
+let locate : bytes -> u32 -> u64 -> u64 -> u32 / diverge :=
+  | data i pattern amount when 15 < slice.len data -> (
+    match single_mask pattern amount (half data[0] data[1] data[2] data[3]) (
       half data[4] data[5] data[6] data[7]
     ) with
       | 0    -> (
-        match marked pattern (half data[8] data[9] data[10] data[11]) (
+        match single_mask pattern amount (half data[8] data[9] data[10] data[11]) (
           half data[12] data[13] data[14] data[15]
         ) with
-          | 0    -> locate (left - 16) data[16..slice.len data] (i + 16) pattern
+          | 0    -> locate data[16..slice.len data] (i + 16) pattern amount
           | mask -> i + 8 + index_of mask
       )
       | mask -> i + index_of mask
   )
-  | _ data i pattern -> i + short data 0 (u8 (pattern & 255))
+  | data i pattern _ -> i + short data 0 (u8 (pattern & 255))
 
 let short : bytes -> u32 -> u8 -> u32 :=
   | data i mark when i < slice.len data -> (
@@ -522,7 +528,9 @@ let constraints : u32 -> u32 -> u32 -> u32 -> bytes -> (u32, u32) / diverge :=
 let adjacent : u32 -> u32 -> u32 -> bytes -> u32 -> u32 / diverge :=
   | i bit stop masks best when i ≤ 8 ∧ bit < stop -> (
     let (bits, extra) := constraints bit 0 127 0 masks;
-    let spec := (i << 16) | ((255 ^ extra) << 8) | bits;
+    // Keep the difference below 128 for every ASCII lead byte.
+    // Only the leading view decides where UTF-8 validation must resume.
+    let spec := (i << 16) | ((127 ^ extra) << 8) | bits;
     match extra with
       | 0 -> adjacent (i + 1) (bit << 1) stop masks spec
       | n when n & (n - 1) = 0 -> spec
@@ -533,40 +541,38 @@ let adjacent : u32 -> u32 -> u32 -> bytes -> u32 -> u32 / diverge :=
 let joined : u32 -> u32 -> u64 :=
   | low high -> (u64 low | (u64 high << 32))
 
-let pair_mask : u64 -> u64 -> u64 -> u64 -> u64 -> u64 :=
-  | mask value first a b -> (
-    let x := (a ^ first) | ((b ^ value) & mask);
-    ((((x - 0x0101010101010101) & (x ^ 0x8080808080808080)) | a) & 0x8080808080808080)
-  )
+let pair_mask : u64 -> u64 -> u64 -> u64 -> u64 -> u64 -> u64 :=
+  | mask value first amount a b -> marked a ((a ^ first) | ((b ^ value) & mask)) amount
 
 // A match must pass both checks. The first non-ASCII byte still stops
 // the scan so validation sees the entire line, even when the pair fails.
-let paired : u64 -> u64 -> u64 -> u32 -> bytes -> bytes -> u32 / diverge :=
-  | mask value first i data later when 15 < slice.len data ∧ 15 < slice.len later -> (
-    let a := joined (half data[0] data[1] data[2] data[3]) (
-      half data[4] data[5] data[6] data[7]
-    );
-    let b := joined (half later[0] later[1] later[2] later[3]) (
-      half later[4] later[5] later[6] later[7]
-    );
-    match pair_mask mask value first a b with
-      | 0     -> (
-        let c := joined (half data[8] data[9] data[10] data[11]) (
-          half data[12] data[13] data[14] data[15]
-        );
-        let d := joined (half later[8] later[9] later[10] later[11]) (
-          half later[12] later[13] later[14] later[15]
-        );
-        match pair_mask mask value first c d with
-          | 0     ->
-            paired mask value first (
-              i + 16
-            ) data[16..slice.len data] later[16..slice.len later]
-          | found -> i + 8 + index_of found
-      )
-      | found -> i + index_of found
-  )
-  | _ _ first i data _ -> i + short data 0 (u8 (first & 255))
+let paired : u64 -> u64 -> u64 -> u64 -> u32 -> bytes -> bytes -> u32 / diverge :=
+  | mask value first amount i data later
+    when 15 < slice.len data ∧ 15 < slice.len later -> (
+      let a := joined (half data[0] data[1] data[2] data[3]) (
+        half data[4] data[5] data[6] data[7]
+      );
+      let b := joined (half later[0] later[1] later[2] later[3]) (
+        half later[4] later[5] later[6] later[7]
+      );
+      match pair_mask mask value first amount a b with
+        | 0     -> (
+          let c := joined (half data[8] data[9] data[10] data[11]) (
+            half data[12] data[13] data[14] data[15]
+          );
+          let d := joined (half later[8] later[9] later[10] later[11]) (
+            half later[12] later[13] later[14] later[15]
+          );
+          match pair_mask mask value first amount c d with
+            | 0     ->
+              paired mask value first amount (
+                i + 16
+              ) data[16..slice.len data] later[16..slice.len later]
+            | found -> i + 8 + index_of found
+        )
+        | found -> i + index_of found
+    )
+  | _ _ first _ i data _ -> i + short data 0 (u8 (first & 255))
 
 let possible : u8 -> u32 -> u32 -> u32 -> bytes -> bytes -> u32 / diverge :=
   | mark stop near at data masks -> (
@@ -577,7 +583,7 @@ let possible : u8 -> u32 -> u32 -> u32 -> bytes -> bytes -> u32 / diverge :=
         let value := u64 (k & 255) * 0x0101010101010101;
         paired mask value (
           u64 mark * 0x0101010101010101
-        ) at data[at..slice.len data] data[at + (k >> 16)..slice.len data]
+        ) (bias mark) at data[at..slice.len data] data[at + (k >> 16)..slice.len data]
       )
       | _ -> next_byte data at mark;
     match found with

@@ -26,6 +26,8 @@ eight positions. When another position fixes all but at most one bit,
 the scanner advances two views of the input together. Each step tests two
 groups of eight positions. Once either view has fewer than 16 bytes left,
 the scanner checks the remaining literal candidates one at a time. The
+second check compares only the low seven bits. An alias in a UTF-8 sequence
+may pass this filter, so the first non-ASCII byte still stops the scan. The
 forward matcher checks every surviving candidate, including the rest of a
 longer suffix. If the expression starts with a compulsory byte, matching can skip
 an ASCII prefix without that byte.

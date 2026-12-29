@@ -67,6 +67,22 @@ class GrepTests(unittest.TestCase):
                         self.search(pattern, data=found + bad, status=2), found
                     )
 
+    def test_non_ascii_targets_and_second_byte_aliases(self):
+        for pos in range(16):
+            with self.subTest(pos=pos):
+                prefix = b"." * pos + b"p:"
+                miss = prefix + "¢".encode() + b"." * 24 + b"\n"
+                hit = prefix + b"B" + b"." * 24 + b"\n"
+                wide = prefix + "燕8".encode() + b"." * 24 + b"\n"
+                data = miss + hit + wide
+                # The first byte of ¢ has the same low seven bits as B.
+                self.assertEqual(self.search("p.*:[BC]", data=data), hit)
+                self.assertEqual(self.search("p.*燕[89]", data=data), wide)
+                self.assertEqual(self.search("-c", "燕", data=data), b"1\n")
+                bad = prefix + b"\xc2" + b"." * 24 + b"\n"
+                self.assertEqual(self.search("p.*:[BC]", data=hit + bad, status=2), hit)
+                self.assertEqual(self.search("燕", data=wide + bad, status=2), wide)
+
     def test_short_second_window(self):
         pattern = "p.*:" + "[a-z]" * 7 + "[89]"
         for width in (15, 16, 17, 22, 23, 24, 25, 31, 32, 33, 39, 40, 41):
