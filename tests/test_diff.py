@@ -98,6 +98,22 @@ class DiffTests(unittest.TestCase):
             b"--- a\n+++ -\n@@ -17 +17 @@\n-end\n\\ No newline at end of file\n+ending\n",
         )
 
+    def test_large_aligned_blocks_and_sparse_edits(self):
+        old = [f"row {i:04d}\n" for i in range(260)]
+        new = list(old)
+        new[70] = "row 0070 edited\n"
+        new.insert(140, "inserted line\n")
+        del new[210]
+        (self.root / "a").write_text("".join(old))
+        (self.root / "b").write_text("".join(new))
+        self.assertEqual(
+            self.invoke("-U", "0", "a", "b"),
+            b"--- a\n+++ b\n"
+            b"@@ -71 +71 @@\n-row 0070\n+row 0070 edited\n"
+            b"@@ -140,0 +141 @@\n+inserted line\n"
+            b"@@ -210 +210,0 @@\n-row 0209\n",
+        )
+
     def test_line_breaks_at_each_byte_of_a_word(self):
         for width in range(25):
             line = b"x" * width + b"\n"

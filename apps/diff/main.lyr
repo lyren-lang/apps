@@ -49,7 +49,7 @@ let read :
 // A missing bit proves that no equal line occurs in the opposite text.
 // Collisions keep candidates for an exact comparison or the general diff.
 let capacity : u32 -> u32 -> u32 / diverge :=
-  | n k when 8 * k < n ∧ k < 262144 -> capacity n (2 * k)
+  | n k when 64 * k < n ∧ k < 16384 -> capacity n (2 * k)
   | _ k -> k
 
 let clear : u32 -> u64 :=
@@ -233,6 +233,14 @@ let align :
   str -> str -> slice u32 -> slice u64 -> slice u64 -> u32 -> u32 -> u32 -> list edit ->
     mut (vec u32) -> mut (vec u64) ->
     option (list edit) / alloc, fail oom, state, diverge :=
+  | old new xs present repeated a b pos edits ys other
+    when a < slice.len xs
+      ∧ 65 < slice.len xs - a
+      ∧ decide_bool (a & 63 = 0)
+      ∧ equal_span old new xs a (a + 64) pos -> (
+        let next := pos + (xs[a + 64] - xs[a]);
+        align old new xs present repeated (a + 64) (b + 64) next edits ys other
+      )
   | old new xs present repeated a b pos edits ys other
     when a < slice.len xs
       ∧ 9 < slice.len xs - a
