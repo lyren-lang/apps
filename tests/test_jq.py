@@ -45,6 +45,23 @@ class JqTests(unittest.TestCase):
             self.invoke("-r", ".name", data=data), 'A\n\t"\\😀\nnull\n42\n'.encode()
         )
 
+    def test_long_output_and_a_late_error(self):
+        data = b'{"s":"abc"}\n' * 17001
+        expected = b"abc\n" * 17001
+        self.assertEqual(self.invoke("-r", ".s", data=data), expected)
+        self.assertEqual(
+            self.invoke("-r", ".s", data=data + b"bad\n", success=False),
+            expected,
+        )
+        self.assertEqual(
+            self.invoke("-r", ".", data=b'"' + b"x" * 65536 + b'"'),
+            b"x" * 65536 + b"\n",
+        )
+        self.assertEqual(
+            self.invoke("-c", ".[] | {x}", data=b'[{"x":1},2]', success=False),
+            b'{"x":1}\n',
+        )
+
     def test_nested_array_projection(self):
         data = b'{"rows":[\n{"a":1}, {"a":2,"b":"x\\ny"}, {"a":3}]}'
         query = ".rows[] | select(.a>=2) | {b, a}"

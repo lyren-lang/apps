@@ -190,10 +190,40 @@ let output : ref string -> () / io, fail string :=
     | ok _      -> ()
     | err cause -> fail (host.reason cause)
 
-let emit : ref mode -> ref json.json -> () / io, alloc, fail oom, fail string :=
-  | (raw := true, compact := _) (json.text s) -> output "${s}\n"
-  | (raw := _, compact := true) x             -> output "${json.encode x}\n"
-  | _ x -> output "${json.indented 2 x}\n"
+let flush : mut builder.builder -> () / io, state, fail string :=
+  | page when builder.is_empty page -> ()
+  | page -> (
+    let answer := host.write_output (str.bytes (builder.view page));
+    builder.clear page;
+    match answer with
+      | ok _      -> ()
+      | err cause -> fail (host.reason cause)
+  )
+
+let append :
+  str -> mut builder.builder -> () / io, alloc, state, fail oom, fail string :=
+  | s page -> (
+    builder.add s page;
+    match builder.len page < 65536 with
+      | true  -> ()
+      | false -> flush page
+  )
+
+let emit :
+  ref mode -> ref json.json -> mut builder.builder ->
+    () / io, alloc, state, fail oom, fail string :=
+  | (raw := true, compact := _) (json.text s) page -> (
+    append (string.view s) page;
+    append "\n" page
+  )
+  | (raw := _, compact := true) x page -> (
+    json.add 0 0 x page;
+    append "\n" page
+  )
+  | _ x page -> (
+    json.add 2 0 x page;
+    append "\n" page
+  )
 
 let fields :
   bool -> bool -> ref (list string) -> ref json.json -> mut {r} builder.builder ->
@@ -219,9 +249,9 @@ let fields :
   )
 
 let projection :
-  ref mode -> ref (list string) -> ref json.json ->
-    () / alloc, fail oom, io, fail string :=
-  | (raw := _, compact := small) keys x -> (
+  ref mode -> ref (list string) -> ref json.json -> mut builder.builder ->
+    () / alloc, fail oom, io, state, fail string :=
+  | (raw := _, compact := small) keys x page -> (
     let room := arena 4294967295;
     let b    := mut (builder.empty_in room);
     builder.add "{" b;
@@ -229,7 +259,7 @@ let projection :
     match small with
       | true  -> builder.add "}\n"   b
       | false -> builder.add "\n}\n" b;
-    output (builder.text b)
+    append (builder.view b) page
   )
 
 let unique : ref (list string) -> () / fail string :=
@@ -248,52 +278,61 @@ let validate : ref (list stage) -> () / fail string :=
   | cons (_, tail)           -> validate tail
 
 let run :
-  ref mode -> ref (list stage) -> ref json.json ->
-    () / io, alloc, fail oom, fail string, diverge :=
-  | m nil x -> emit m x
-  | m (cons (project keys, nil)) x -> projection m keys x
-  | _ (cons (project _, _)) _      -> fail "projection must be last"
-  | m (cons (path p, more)) x -> (
+  ref mode -> ref (list stage) -> ref json.json -> mut builder.builder ->
+    () / io, state, alloc, fail oom, fail string, diverge :=
+  | m nil x page -> emit m x page
+  | m (cons (project keys, nil)) x page -> projection m keys x page
+  | _ (cons (project _, _)) _ _         -> fail "projection must be last"
+  | m (cons (path p, more)) x page -> (
     match lookup p x with
-      | none   -> run m more json.null
-      | some v -> run m more v
+      | none   -> run m more json.null page
+      | some v -> run m more v page
   )
-  | m (cons (each p, more)) x -> (
+  | m (cons (each p, more)) x page -> (
     match lookup p x with
-      | some (json.items xs) -> elements m more xs
+      | some (json.items xs) -> elements m more xs page
       | _                    -> fail "expected array"
   )
-  | m (cons (select (p, op, limit), more)) x -> (
+  | m (cons (select (p, op, limit), more)) x page -> (
     let n := match lookup p x with
       | some value -> order value limit
       | none       -> 0;
     match accepts (string.view op) n with
-      | true  -> run m more x
+      | true  -> run m more x page
       | false -> ()
   )
 
 let elements :
-  ref mode -> ref (list stage) -> ref (list json.json) ->
-    () / io, alloc, fail oom, fail string, diverge :=
-  | _ _ nil -> ()
-  | m steps (cons (x, xs)) -> (
-    run m steps x;
-    elements m steps xs
+  ref mode -> ref (list stage) -> ref (list json.json) -> mut builder.builder ->
+    () / io, state, alloc, fail oom, fail string, diverge :=
+  | _ _ nil _ -> ()
+  | m steps (cons (x, xs)) page -> (
+    run m steps x page;
+    elements m steps xs page
   )
 
 let line :
-  ref mode -> ref (list stage) -> () -> str ->
-    () / io, alloc, fail oom, fail string, diverge :=
-  | m steps () s -> match text.trim s with
+  ref mode -> ref (list stage) -> mut builder.builder -> () -> str ->
+    () / io, state, alloc, fail oom, fail string, diverge :=
+  | m steps page () s -> match text.trim s with
     | "" -> ()
-    | _  -> run m steps (read_json s)
+    | _  -> run m steps (read_json s) page
 
 let process :
   ref mode -> ref (list stage) -> str ->
-    () / io, alloc, fail oom, fail string, diverge :=
-  | m steps s -> match with (attempt json.problem) (json.parse s) with
-    | ok x  -> run m steps x
-    | err _ -> text.lines (line m steps) () s
+    () / io, state, alloc, fail oom, fail string, diverge :=
+  | m steps s -> (
+    let room    := arena 4294967295;
+    let page    := mut (builder.empty_in room);
+    let outcome := with attempt string
+      match with (attempt json.problem) (json.parse s) with
+        | ok x  -> run m steps x page
+        | err _ -> text.lines (line m steps page) () s;
+    flush page;
+    match outcome with
+      | ok _        -> ()
+      | err message -> fail message
+  )
 
 let file :
   ref mode -> ref (list stage) -> ref string ->
