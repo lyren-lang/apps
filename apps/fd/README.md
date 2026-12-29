@@ -40,3 +40,5 @@ directories and output. One buffer spans the search. It flushes after
 a complete line takes the buffer to 64 KiB or more, before a metadata
 lookup and at the end of the walk. If a directory read fails, the
 command writes any pending matches before reporting the error.
+If allocation fails, it discards any incomplete line, writes the
+completed matches and propagates the allocation failure.

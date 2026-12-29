@@ -134,17 +134,27 @@ let search :
         let original := regex.problem (at := offset, what := issue.what);
         bad "${regex.message original}"
       )
-      | ok re     -> match with (attempt io_error) (
-        check_root root;
-        let x      := mut re;
-        let output := mut (builder.empty_in output_space);
-        walk rules x (cons ((root, depth), nil)) output
-      ) with
+      | ok re -> match with (attempt io_error) (search_tree rules re root depth) with
         | ok _ -> success
         | err cause -> (
           warn "lfd: ${reason cause}";
           failure 1
         )
+  )
+
+let search_tree :
+  ref filters -> regex.regex -> string -> u32 ->
+    () / alloc, fail oom, fail io_error, io, fs.read, state, diverge :=
+  | rules re root depth -> (
+    check_root root;
+    let x      := mut re;
+    let output := mut (builder.empty_in output_space);
+    match with (attempt oom) (walk rules x (cons ((root, depth), nil)) output) with
+      | ok _ -> ()
+      | err issue -> (
+        flush output;
+        fail issue
+      )
   )
 
 // Opening a named pipe to read its entries would wait for a writer.
@@ -209,14 +219,20 @@ let visit :
     match allowed ∧ extension rules.extension name ∧ regex.occurs name x with
       | false -> ()
       | true  -> (
-        builder.add prefix page;
-        builder.add name   page;
-        match kind with
-          | fs.directory -> builder.add "/\n" page
-          | _            -> builder.add "\n"  page;
-        match builder.len page < 65536 with
-          | true  -> ()
-          | false -> flush page
+        let start := builder.len page;
+        match with (attempt oom) (
+          builder.add prefix page;
+          builder.add name   page;
+          match kind with
+            | fs.directory -> builder.add "/\n" page
+            | _            -> builder.add "\n"  page
+        ) with
+          | err issue -> (
+            builder.truncate start page;
+            fail issue
+          )
+          | ok _ when builder.len page < 65536 -> ()
+          | ok _ -> flush page
       );
     match kind with
       | fs.directory when 1 < depth -> cons (("${prefix}${name}", depth - 1), more)
