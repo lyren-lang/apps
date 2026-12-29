@@ -21,8 +21,9 @@ With `-c`, only non-zero counts appear, one per matching file.
 
 For regex searches, lgrep follows unique incoming byte transitions backwards
 from the accepting state to look for a required suffix. If it finds a fixed
-byte, it checks that byte and the following byte classes before running the
-forward matcher. The matcher only needs to find a match end. For literals
+byte, it precomputes which ASCII bytes can follow it at each of the next
+eight positions. The forward matcher checks every surviving candidate,
+including the rest of a longer suffix. It only needs a match end. For literals
 and fixed suffix bytes, the scanner skips complete ASCII lines without
 the required byte. It stops at every non-ASCII byte to validate the line
 even when the pattern cannot match. Partial lines carry over to the next

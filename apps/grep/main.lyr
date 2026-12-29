@@ -1,6 +1,6 @@
 let env.core.(
   array.(slice, vec),
-  bool.(bool, false, true),
+  bool.(bool, decide_bool, false, true),
   effect.(attempt, diverge, fail, state),
   failure.(oom),
   mem.(alloc, arena, mut, ref),
@@ -16,9 +16,8 @@ let env.std.(
     argument, exit, failure, io_error, named, print, read_input_into, reason, success,
     warn, write_output
   ),
-  regex,
-  regex.(regex),
-  regex.code.(accepts, class_of, code, into_at, step_at, take),
+  regex, regex.flow, regex.syntax, regex.tree,
+  regex.code.(accepts, class_of, code, into_at, starts_text, step_at, take),
   regex.states, text, text.builder,
 )
 
@@ -58,6 +57,24 @@ let options :
       | form when text.starts "-" form -> error "unknown option: ${form}"
       | form -> run (i + 1) count fixed form
 
+let compiled := (
+  later   : bool,
+  machine : states.machine,
+  masks   : vec u8
+)
+
+let compile : str -> compiled / alloc, fail oom, fail regex.problem, state, diverge :=
+  | source -> (
+    let t     := syntax.read desk tree.regular source;
+    let c     := flow.compile desk t;
+    let later := ¬starts_text c.entry c;
+    compiled (
+      later   := later,
+      machine := states.machine_in desk c,
+      masks   := vec.empty_in desk ()
+    )
+  )
+
 let run :
   u32 -> bool -> bool -> str -> exit / alloc, fail oom, fs.read, io, state, diverge :=
   | i count fixed form -> match argument (i + 1) with
@@ -73,15 +90,18 @@ let run :
       let plain := match (str.len form < 65) ∧ (fixed ∨ (text.equal form escaped)) with
         | true  -> some form
         | false -> none;
-      match with (attempt regex.problem) (regex.parse_in desk source) with
-        | err why     -> error (regex.message why)
-        | ok compiled -> (
-          let re     := mut compiled;
+      match with (attempt regex.problem) (compile source) with
+        | err why -> error (regex.message why)
+        | ok made -> (
+          let re     := mut made;
           let search := match plain with
             | some needle -> exact needle
             | none -> match filter re with
-              | some (mark, next) -> suffix (mark, next)
-              | none              -> general;
+              | some (mark, next) -> (
+                let stop := columns next 0 re.machine.code re.masks;
+                suffix (mark, stop)
+              )
+              | none -> general;
           let s   := mut (vec.empty_in desk ());
           let out := mut (builder.empty_in output_space);
           match argument i with
@@ -95,7 +115,7 @@ let run :
     )
 
 let walk :
-  bool -> matcher -> mut regex -> mut (vec u8) -> mut builder.builder -> bool ->
+  bool -> matcher -> mut compiled -> mut (vec u8) -> mut builder.builder -> bool ->
     fs.file_type -> ref string -> exit / alloc, fail oom, fs.read, io, state, diverge :=
   | count search re s out nested kind name -> match kind with
     | fs.directory -> (
@@ -114,8 +134,9 @@ let walk :
     | _             -> error "${name}: expected a regular file or directory"
 
 let child :
-  bool -> matcher -> mut regex -> mut (vec u8) -> mut builder.builder -> str -> exit ->
-    fs.file_type -> str -> exit / alloc, fail oom, fs.read, io, state, diverge :=
+  bool -> matcher -> mut compiled -> mut (vec u8) -> mut builder.builder -> str ->
+    exit -> fs.file_type -> str ->
+    exit / alloc, fail oom, fs.read, io, state, diverge :=
   | count search re s out parent status kind name ->
     match walk count search re s out true kind (path.join name parent) with
       | failure 1 -> status
@@ -125,15 +146,15 @@ let child :
         | _         -> success
 
 let stdin :
-  bool -> matcher -> mut regex -> mut (vec u8) -> mut builder.builder ->
+  bool -> matcher -> mut compiled -> mut (vec u8) -> mut builder.builder ->
     exit / alloc, fail oom, io, state, diverge :=
   | count search re s out -> (
     finish count "" "stdin" (lines count search re "" read_input_into 0 0 s out)
   )
 
 let read_file :
-  bool -> matcher -> mut regex -> mut (vec u8) -> mut builder.builder -> ref string ->
-    ref fs.handle ->
+  bool -> matcher -> mut compiled -> mut (vec u8) -> mut builder.builder ->
+    ref string -> ref fs.handle ->
     result u64 io_error / alloc, fail oom, fs.read, io, state, diverge :=
   | count search re s out prefix file -> (
     vec.truncate 0 s;
@@ -209,7 +230,7 @@ let retain : u32 -> u32 -> mut (vec u8) -> () / state :=
   | _ _ _ -> ()
 
 let lines :
-  bool -> matcher -> mut regex -> ref string ->
+  bool -> matcher -> mut compiled -> ref string ->
     (u32 -> mut (vec u8) -> result u32 io_error / (alloc, fail oom, state, e)) -> u64 ->
     u32 -> mut (vec u8) -> mut builder.builder ->
     result u64 io_error / (alloc, fail oom, io, state, diverge, e) :=
@@ -259,14 +280,13 @@ let line_end : bytes -> u32 -> u32 :=
   | b _ -> slice.len b
 
 let matches :
-  bool -> matcher -> mut regex -> ref string -> u64 -> u32 -> bytes ->
+  bool -> matcher -> mut compiled -> ref string -> u64 -> u32 -> bytes ->
     mut builder.builder -> result u64 io_error / alloc, fail oom, io, state, diverge :=
   | count search re prefix n at data out -> (
     let found := match search with
-      | exact needle -> candidate (str.bytes needle) at data
-      | suffix (mark, next) when 0 < vec.len re.inside ->
-        possible mark next at data re.inside[0].machine.code
-      | _                                              -> at;
+      | exact needle        -> candidate (str.bytes needle) at data
+      | suffix (mark, stop) -> possible mark stop at data (vec.view re.masks)
+      | _                   -> at;
     match found with
       | i when i < slice.len data -> (
         let start := line_start data i 0;
@@ -292,8 +312,8 @@ let candidate : bytes -> u32 -> bytes -> u32 / diverge :=
   | _ at _ -> at
 
 let step :
-  bool -> matcher -> mut regex -> ref string -> u64 -> bytes -> mut builder.builder ->
-    result u64 io_error / alloc, fail oom, io, state, diverge :=
+  bool -> matcher -> mut compiled -> ref string -> u64 -> bytes ->
+    mut builder.builder -> result u64 io_error / alloc, fail oom, io, state, diverge :=
   | count search re prefix n data out -> match validated data with
     | err cause -> err cause
     | ok line   -> (
@@ -312,9 +332,8 @@ let matcher := (
   | general
 )
 
-let filter : ref regex -> option (u8, u32) / diverge :=
-  | re when 0 < vec.len re.inside -> required 0 64 none re.inside[0].machine.code
-  | _                             -> none
+let filter : ref compiled -> option (u8, u32) / diverge :=
+  | re -> required 0 64 none re.machine.code
 
 // Walk backwards along compulsory byte transitions. Starting at the
 // earliest literal in this suffix filters a longer run before the NFA.
@@ -388,30 +407,57 @@ let short : bytes -> u32 -> u8 -> u32 :=
   )
   | data _ _ -> slice.len data
 
-let possible : u8 -> u32 -> u32 -> bytes -> ref code -> u32 / diverge :=
-  | mark next at data c -> (
+// Each ASCII byte has one bit per compulsory transition after the
+// literal. Test at most eight positions and leave the rest to the NFA.
+let columns :
+  u32 -> u32 -> ref code -> mut (vec u8) -> u32 / alloc, fail oom, state, diverge :=
+  | next i c rows when i < 128 -> (
+    let (mask, stop) := rejected next (class_of (u8 i) c) 1 0 c;
+    match vec.push (u8 (mask & 255)) rows with
+      | err _ -> fail (oom ())
+      | ok _  -> match i with
+        | 127 -> stop
+        | _   -> columns next (i + 1) c rows
+  )
+  | _ _ _ _ -> 1
+
+let rejected : u32 -> u32 -> u32 -> u32 -> ref code -> (u32, u32) / diverge :=
+  | n cls bit mask c when bit < 256 -> (
+    match step_at n c with
+      | take (set, next) -> (
+        let m := match accepts set cls c with
+          | true  -> mask
+          | false -> (mask | bit);
+        rejected next cls (bit << 1) m c
+      )
+      | _                -> (mask, bit)
+  )
+  | _ _ bit mask _ -> (mask, bit)
+
+let possible : u8 -> u32 -> u32 -> bytes -> bytes -> u32 / diverge :=
+  | mark stop at data masks -> (
     let found := next_byte data at mark;
     match found with
       | i when i < slice.len data -> (
-        match 127 < data[i] ∨ follows next (i + 1) data c with
+        match 127 < data[i] ∨ follows stop 1 (i + 1) data masks with
           | true  -> i
-          | false -> possible mark next (i + 1) data c
+          | false -> possible mark stop (i + 1) data masks
       )
       | _                         -> found
   )
 
-let follows : u32 -> u32 -> bytes -> ref code -> bool / diverge :=
-  | n at data c -> match step_at n c with
-    | take (set, next) when at < slice.len data ->
-      accepts set (class_of data[at] c) c ∧ follows next (at + 1) data c
-    | take _ -> false
-    | _      -> true
-
-let occurs : str -> mut regex -> bool / alloc, fail oom, state, diverge :=
-  | line re when 0 < vec.len re.inside -> (
-    let later := ¬re.inside[0].at_start;
-    match states.end_from later 0 (str.bytes line) re.inside[0].machine with
-      | 0xffffffff -> false
-      | _          -> true
+let follows : u32 -> u32 -> u32 -> bytes -> bytes -> bool / diverge :=
+  | stop bit _ _ _ when bit = stop -> true
+  | stop bit at data masks when at < slice.len data -> (
+    match u32 data[at] with
+      | k when k < slice.len masks ->
+        decide_bool (u32 masks[k] & bit = 0)
+          ∧ follows stop (bit << 1) (at + 1) data masks
+      | _                          -> true
   )
-  | _ _ -> false
+  | _ _ _ _ _ -> false
+
+let occurs : str -> mut compiled -> bool / alloc, fail oom, state, diverge :=
+  | line re -> match states.end_from re.later 0 (str.bytes line) re.machine with
+    | 0xffffffff -> false
+    | _          -> true

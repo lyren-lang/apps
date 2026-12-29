@@ -56,6 +56,23 @@ class GrepTests(unittest.TestCase):
         self.assertEqual(self.search("p.*燕", data=data), "p燕:89\n".encode())
         self.search("-c", "p.*:[78][0-9]", data=b"p:72\n\xff", status=2)
 
+    def test_suffix_classes_after_a_fixed_byte(self):
+        for width in (1, 7, 8, 9, 16, 65):
+            with self.subTest(width=width):
+                pattern = "p.*:" + "[0-9]" * width
+                good = b"p:bad:" + b"1" * width
+                short = b"p:" + b"1" * (width - 1)
+                wrong = short + b"a"
+                data = b"\n".join([short, wrong, good, b"q:" + b"1" * width]) + b"\n"
+                self.assertEqual(self.search(pattern, data=data), good + b"\n")
+
+    def test_suffix_keeps_utf8_and_invalid_bytes(self):
+        data = "p:燕\np:あ\np:2\np:\n".encode()
+        self.assertEqual(self.search("p.*:[燕2]", data=data), "p:燕\np:2\n".encode())
+        self.assertEqual(
+            self.search("p.*:[0-9]", data=data + b"p:\xff\n", status=2), b"p:2\n"
+        )
+
     def test_optional_and_alternative_endings(self):
         data = b"a\nabc\nx\ny\n"
         for pattern in ("a(bc)?|x", "a|x", "^(a.*|x)$", "(?i)A|X"):
