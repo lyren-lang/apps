@@ -32,14 +32,23 @@ let constants : array u32 64 := [
 let rotate : u32 -> u32 -> u32 :=
   | n x -> u32.rotate_right n x
 
+// The even and odd bytes move in opposite directions when reversing a word.
+let reverse_word : u32 -> u32 :=
+  | word -> ((rotate 8 word & 0xff00ff00) | (rotate 24 word & 0x00ff00ff))
+
 let schedule : bytes -> u32 -> u32 -> mut (array u32 64) -> () / state, diverge :=
-  | data at i w when i < 16 ∧ at < 4294967292 ∧ at + 3 < slice.len data -> (
-    w[i] := (
-      (
-        u32 data[at] << 24
-      ) | (u32 data[at + 1] << 16) | (u32 data[at + 2] << 8) | u32 data[at + 3]
+  | data at i w when i < 13 ∧ at < 4294967280 ∧ at + 15 < slice.len data -> (
+    w[i] := reverse_word (little data[at] data[at + 1] data[at + 2] data[at + 3]);
+    w[i + 1] := reverse_word (
+      little data[at + 4] data[at + 5] data[at + 6] data[at + 7]
     );
-    schedule data (at + 4) (i + 1) w
+    w[i + 2] := reverse_word (
+      little data[at + 8] data[at + 9] data[at + 10] data[at + 11]
+    );
+    w[i + 3] := reverse_word (
+      little data[at + 12] data[at + 13] data[at + 14] data[at + 15]
+    );
+    schedule data (at + 16) (i + 4) w
   )
   | _ _ _ _ -> ()
 
@@ -179,51 +188,48 @@ let sha256 :
     consume source 0 data sum w
   )
 
-let order : array u32 112 := [
-  0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 2, 6, 3, 10, 7, 0, 4, 13, 1, 11,
-  12, 5, 9, 14, 15, 8, 3, 4, 10, 12, 13, 2, 7, 14, 6, 5, 9, 0, 11, 15, 8, 1, 10, 7, 12,
-  9, 14, 3, 13, 15, 4, 0, 11, 2, 5, 8, 1, 6, 12, 13, 9, 11, 15, 10, 14, 8, 7, 2, 5, 3,
-  0, 1, 6, 4, 9, 14, 11, 5, 8, 12, 15, 1, 13, 3, 0, 10, 2, 6, 4, 7, 11, 15, 5, 0, 1, 9,
-  8, 6, 14, 10, 2, 12, 3, 4, 7, 13
-]
-
-let mix : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32, u32) :=
-  | a b c d x y -> (
-    let p := a + b + x;
-    let q := rotate 16 (d ^ p);
-    let r := c + q;
-    let s := rotate 12 (b ^ r);
-    let t := p + s + y;
-    let u := rotate 8 (q ^ t);
-    let z := r + u;
-    (t, rotate 7 (s ^ z), z, u)
-  )
+// Each step keeps the sum and rotates the other word after XOR.
+let turn : u32 -> u32 -> u32 -> (u32, u32) :=
+  | n word sum -> (sum, rotate n (word ^ sum))
 
 let permute :
-  u32 -> ref (array u32 16) -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
+  u32 -> ref (array u32 28) -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
     u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> array u32 8 / diverge :=
-  | i m v0 v1 v2 v3 v4 v5 v6 v7 v8 v9 v10 v11 v12 v13 v14 v15 when i < 97 -> (
-    let (c0, c4, c8, c12) := mix v0 v4 v8 v12 m[order[i] & 15] m[order[i + 1] & 15];
-    let (c1, c5, c9, c13) := mix v1 v5 v9 v13 m[order[i + 2] & 15] m[order[i + 3] & 15];
-    let (c2, c6, c10, c14) := mix v2 v6 v10 v14 m[
-      order[i + 4] & 15
-    ] m[order[i + 5] & 15];
-    let (c3, c7, c11, c15) := mix v3 v7 v11 v15 m[
-      order[i + 6] & 15
-    ] m[order[i + 7] & 15];
-    let (d0, d5, d10, d15) := mix c0 c5 c10 c15 m[
-      order[i + 8] & 15
-    ] m[order[i + 9] & 15];
-    let (d1, d6, d11, d12) := mix c1 c6 c11 c12 m[
-      order[i + 10] & 15
-    ] m[order[i + 11] & 15];
-    let (d2, d7, d8, d13) := mix c2 c7 c8 c13 m[
-      order[i + 12] & 15
-    ] m[order[i + 13] & 15];
-    let (d3, d4, d9, d14) := mix c3 c4 c9 c14 m[
-      order[i + 14] & 15
-    ] m[order[i + 15] & 15];
-    permute (i + 16) m d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15
+  | i words v0 v1 v2 v3 v4 v5 v6 v7 v8 v9 v10 v11 v12 v13 v14 v15 when i < 7 -> (
+    // Four columns, then four diagonals.
+    let (p0, q0) := turn 16 v12 (v0 + v4 + words[i]);
+    let (r0, s0) := turn 12 v4 (v8 + q0);
+    let (c0, c12) := turn 8 q0 (p0 + s0 + words[i + 14]);
+    let (c8, c4) := turn 7 s0 (r0 + c12);
+    let (p1, q1) := turn 16 v13 (v1 + v5 + words[i + 1]);
+    let (r1, s1) := turn 12 v5 (v9 + q1);
+    let (c1, c13) := turn 8 q1 (p1 + s1 + words[i + 2]);
+    let (c9, c5) := turn 7 s1 (r1 + c13);
+    let (p2, q2) := turn 16 v14 (v2 + v6 + words[i + 16]);
+    let (r2, s2) := turn 12 v6 (v10 + q2);
+    let (c2, c14) := turn 8 q2 (p2 + s2 + words[i + 7]);
+    let (c10, c6) := turn 7 s2 (r2 + c14);
+    let (p3, q3) := turn 16 v15 (v3 + v7 + words[i + 15]);
+    let (r3, s3) := turn 12 v7 (v11 + q3);
+    let (c3, c15) := turn 8 q3 (p3 + s3 + words[i + 17]);
+    let (c11, c7) := turn 7 s3 (r3 + c15);
+    let (p4, q4) := turn 16 c15 (c0 + c5 + words[i + 21]);
+    let (r4, s4) := turn 12 c5 (c10 + q4);
+    let (d0, d15) := turn 8 q4 (p4 + s4 + words[i + 5]);
+    let (d10, d5) := turn 7 s4 (r4 + d15);
+    let (p5, q5) := turn 16 c12 (c1 + c6 + words[i + 3]);
+    let (r5, s5) := turn 12 c6 (c11 + q5);
+    let (d1, d12) := turn 8 q5 (p5 + s5 + words[i + 6]);
+    let (d11, d6) := turn 7 s5 (r5 + d12);
+    let (p6, q6) := turn 16 c13 (c2 + c7 + words[i + 4]);
+    let (r6, s6) := turn 12 c7 (c8 + q6);
+    let (d2, d13) := turn 8 q6 (p6 + s6 + words[i + 18]);
+    let (d8, d7) := turn 7 s6 (r6 + d13);
+    let (p7, q7) := turn 16 c14 (c3 + c4 + words[i + 19]);
+    let (r7, s7) := turn 12 c4 (c9 + q7);
+    let (d3, d14) := turn 8 q7 (p7 + s7 + words[i + 20]);
+    let (d9, d4) := turn 7 s7 (r7 + d14);
+    permute (i + 1) words d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15
   )
   | _ _ v0 v1 v2 v3 v4 v5 v6 v7 v8 v9 v10 v11 v12 v13 v14 v15 -> [
     v0 ^ v8,
@@ -239,10 +245,43 @@ let permute :
 let compress :
   ref (array u32 8) -> ref (array u32 16) -> u64 -> u32 -> u32 ->
     array u32 8 / diverge :=
-  | cv m counter size flags ->
-    permute 0 m cv[0] cv[1] cv[2] cv[3] cv[4] cv[5] cv[6] cv[7] initial[0] initial[1] initial[2] initial[3] (
+  | cv m counter size flags -> (
+    // The message permutation has two cycles of length eight. Repeating the first
+    // six entries of each lets all seven rounds use the same offsets without wrapping.
+    let words := [
+      m[0],
+      m[2],
+      m[3],
+      m[10],
+      m[12],
+      m[9],
+      m[11],
+      m[5],
+      m[0],
+      m[2],
+      m[3],
+      m[10],
+      m[12],
+      m[9],
+      m[1],
+      m[6],
+      m[4],
+      m[7],
+      m[13],
+      m[14],
+      m[15],
+      m[8],
+      m[1],
+      m[6],
+      m[4],
+      m[7],
+      m[13],
+      m[14]
+    ];
+    permute 0 words cv[0] cv[1] cv[2] cv[3] cv[4] cv[5] cv[6] cv[7] initial[0] initial[1] initial[2] initial[3] (
       u32 (counter & 0xffffffff)
     ) (u32 (counter >> 32)) size flags
+  )
 
 let parent : ref (array u32 8) -> ref (array u32 8) -> u32 -> array u32 8 / diverge :=
   | a b root -> (

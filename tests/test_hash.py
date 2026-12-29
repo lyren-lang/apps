@@ -66,6 +66,19 @@ class HashTests(unittest.TestCase):
                     self.invoke("--sha256", data=data[:n]), sha_line(data[:n])
                 )
 
+    def test_message_word_order(self):
+        block = b"".join((i * 0x1020304).to_bytes(4, "little") for i in range(1, 17))
+        # b3sum on a full block, a partial next block and a tree with a short leaf.
+        for n, digest in (
+            (64, "b4320130deb254a47f84588bbdcbdff8b0b1c1fce64ba09eba54c9442849a315"),
+            (65, "70543539011e5132e3554e7db320392fefb4ad1743cc7b054f1d7465298f7a6e"),
+            (3073, "942f46e08dec2292287a9a419ea45acc64b9fd3fd0861232ca7c31a2049b7339"),
+        ):
+            with self.subTest(size=n):
+                data = (block * (n // len(block) + 1))[:n]
+                self.assertEqual(self.invoke(data=data), f"{digest}  -\n".encode())
+                self.assertEqual(self.invoke("--sha256", data=data), sha_line(data))
+
     def test_blake3_vectors(self):
         vectors = {
             0: "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
