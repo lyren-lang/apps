@@ -5,7 +5,7 @@ let env.core.(
   failure.(oom),
   mem.(alloc, arena, mut, ref),
   num.(i64, u8, u32, u64),
-  option.(none, some),
+  option.(none, option, some),
   result.(err, ok),
   text.(bytes, str, string),
 )
@@ -16,7 +16,7 @@ let env.std.(
     argument, exit, failure, gather_input, print, print_error, reason, success,
     write_output
   ),
-  list.(list, cons, nil, reverse),
+  vec,
 )
 
 let problem := (
@@ -54,7 +54,6 @@ let condition := (
 )
 
 let program := (
-  tests  : list condition,
   body   : action,
   finish : action
 )
@@ -163,15 +162,18 @@ let operator : bytes -> u32 -> (comparison, u32) / fail problem, diverge :=
     | _        -> fail syntax
 
 let predicates :
-  bytes -> u32 -> list condition -> program / fail problem, alloc, fail oom, diverge :=
-  | b i previous -> (
+  bytes -> u32 -> mut (vec condition) ->
+    program / fail problem, alloc, fail oom, state, diverge :=
+  | b i tests -> (
     let (x, j) := term b i (str.bytes "");
     let (op, k) := operator b j;
     let (y, end) := term b (spaces b k) (str.bytes "");
-    let tests := cons (condition (left := x, op := op, right := y), previous);
+    match vec.push (condition (left := x, op := op, right := y)) tests with
+      | err _ -> fail (oom ())
+      | ok _  -> ();
     match at b end with
       | 38  -> predicates b (need b (end + 1) 38) tests
-      | 123 -> actions b end (reverse tests)
+      | 123 -> actions b end
       | _   -> fail syntax
   )
 
@@ -237,20 +239,21 @@ let ending : bytes -> u32 -> bytes -> action / fail problem, diverge :=
   )
   | _ _ _ -> fail syntax
 
-let parse : bytes -> program / alloc, fail oom, fail problem, diverge :=
-  | b -> (
+let parse :
+  bytes -> mut (vec condition) ->
+    program / alloc, fail oom, fail problem, state, diverge :=
+  | b tests -> (
     let start := spaces b 0;
     match at b start with
-      | 123 -> actions b start nil
-      | 69  -> actions b start nil
-      | _   -> predicates b start nil
+      | 123 -> actions b start
+      | 69  -> actions b start
+      | _   -> predicates b start tests
   )
 
-let actions : bytes -> u32 -> list condition -> program / fail problem, diverge :=
-  | b brace tests -> (
+let actions : bytes -> u32 -> program / fail problem, diverge :=
+  | b brace -> (
     match at b brace with
-      | 69 ->
-        program (tests := tests, body := skip, finish := ending b brace (str.bytes ""))
+      | 69 -> program (body := skip, finish := ending b brace (str.bytes ""))
       | _  -> (
         let i := need b brace 123;
         let j := name_end b i;
@@ -267,7 +270,7 @@ let actions : bytes -> u32 -> list condition -> program / fail problem, diverge 
             let bound := match a with
               | add _ -> name
               | _     -> str.bytes "";
-            program (tests := tests, body := a, finish := ending b end bound)
+            program (body := a, finish := ending b end bound)
           )
           | _                              -> fail syntax
       )
@@ -343,15 +346,16 @@ let compare : ref comparison -> i64 -> i64 -> bool :=
   | _ _ _ -> false
 
 let accepts :
-  ref (list condition) -> bytes -> u8 -> u32 -> i64 -> bool / fail problem, diverge :=
-  | nil _ _ _ _ -> true
-  | (cons (test, rest)) line sep nr sum -> (
-    let x := value test.left  line sep nr sum;
-    let y := value test.right line sep nr sum;
-    match compare test.op x y with
+  slice condition -> u32 -> bytes -> u8 -> u32 -> i64 -> bool / fail problem, diverge :=
+  | tests idx line sep nr sum when idx < slice.len tests -> (
+    let test := tests[idx];
+    let x    := value (ref test.left)  line sep nr sum;
+    let y    := value (ref test.right) line sep nr sum;
+    match compare (ref test.op) x y with
       | false -> false
-      | true  -> accepts rest line sep nr sum
+      | true  -> accepts tests (idx + 1) line sep nr sum
   )
+  | _ _ _ _ _ _ -> true
 
 let emit : bytes -> () / fail problem, io :=
   | data -> match write_output data with
@@ -401,21 +405,21 @@ let line_end : bytes -> u32 -> u32 :=
   | _ i -> i
 
 let rows :
-  ref program -> bytes -> u8 -> u32 -> u32 -> i64 -> bool -> u32 ->
+  ref program -> slice condition -> bytes -> u8 -> u32 -> u32 -> i64 -> bool -> u32 ->
     () / io, fail problem, diverge :=
-  | p b sep i nr sum set last when i < slice.len b -> (
+  | p tests b sep i nr sum set last when i < slice.len b -> (
     let j := line_end b i;
     match j with
       | _ when i ≤ j ∧ j ≤ slice.len b -> (
         let line := b[i..j];
-        let (next, assigned) := match accepts p.tests line sep (nr + 1) sum with
+        let (next, assigned) := match accepts tests 0 line sep (nr + 1) sum with
           | true  -> execute p.body line sep (nr + 1) sum set
           | false -> (sum, set);
-        rows p b sep (j + 1) (nr + 1) next assigned i
+        rows p tests b sep (j + 1) (nr + 1) next assigned i
       )
       | _                              -> fail overflow
   )
-  | p b sep _ nr sum set last -> (
+  | p _ b sep _ nr sum set last -> (
     let end := line_end b last;
     match end with
       | _ when last ≤ end ∧ end ≤ slice.len b -> (
@@ -487,13 +491,35 @@ let first_bit : u32 -> u32 :=
       | _                              -> 32
   )
 
-let skip_fields : u32 -> u32 -> u32 :=
-  | n starts when 1 < n ∧ 0 < starts -> skip_fields (n - 1) (starts & (starts - 1))
-  | _ starts -> starts
+let drop_bits : u32 -> u32 -> (u32, u32) :=
+  | n bits when 1 < n ∧ 0 < bits -> drop_bits (n - 1) (bits & (bits - 1))
+  | n bits -> (n, bits)
 
-let bounds : bytes -> u32 -> u8 -> u32 -> (u32, u32) / diverge :=
-  | src i sep target when i < slice.len src -> (
-    let data := src[i..slice.len src];
+let find_lf : bytes -> u32 -> u32 / diverge :=
+  | src pos when pos < slice.len src -> (
+    let data := src[pos..slice.len src];
+    match slice.len data with
+      | n when 31 < n -> (
+        let a := load_word
+          data[0] data[1] data[2] data[3] data[4] data[5] data[6] data[7];
+        let b := load_word
+          data[8] data[9] data[10] data[11] data[12] data[13] data[14] data[15];
+        let c := load_word
+          data[16] data[17] data[18] data[19] data[20] data[21] data[22] data[23];
+        let d := load_word
+          data[24] data[25] data[26] data[27] data[28] data[29] data[30] data[31];
+        let lf := breaks a | (breaks b << 8) | (breaks c << 16) | (breaks d << 24);
+        match lf with
+          | 0 -> find_lf src (pos + 32)
+          | _ -> pos + first_bit lf
+      )
+      | _             -> line_end src pos
+  )
+  | _ pos -> pos
+
+let bounds_rest : bytes -> u32 -> u8 -> u32 -> (u32, u32) / diverge :=
+  | src pos sep need when pos < slice.len src -> (
+    let data := src[pos..slice.len src];
     match slice.len data with
       | n when 31 < n -> (
         let a := load_word
@@ -506,22 +532,29 @@ let bounds : bytes -> u32 -> u8 -> u32 -> (u32, u32) / diverge :=
           data[24] data[25] data[26] data[27] data[28] data[29] data[30] data[31];
         let lf := breaks a | (breaks b << 8) | (breaks c << 16) | (breaks d << 24);
         let fs := separators (u64 sep * 0x0101010101010101) a b c d;
-        // A separator at byte 31 starts a field outside this block.
-        let selected := skip_fields target (1 | (fs << 1));
         match lf with
           | 0 -> (
-            let start := match selected with
-              | 0 -> seek src i sep target
-              | _ -> i + first_bit selected;
-            (start, line_end src (i + 32))
+            let (rem, hits) := drop_bits need fs;
+            match hits with
+              | 0 -> bounds_rest src (pos + 32) sep rem
+              | _ -> (pos + first_bit hits + 1, find_lf src (pos + 32))
           )
-          // An absent column starts at the line end, even if the block
-          // also contains field starts from a later record.
-          | _ -> (i + first_bit (selected | lf), i + first_bit lf)
+          | _ -> (
+            let end_off := first_bit lf;
+            let mask    := (lf & (0 - lf)) - 1;
+            let (_, hits) := drop_bits need (fs & mask);
+            match hits with
+              | 0 -> (pos + end_off, pos + end_off)
+              | _ -> (pos + first_bit hits + 1, pos + end_off)
+          )
       )
-      | _             -> (seek src i sep target, line_end src i)
+      | _             -> (seek src pos sep (need + 1), line_end src pos)
   )
-  | _ i _ _ -> (i, i)
+  | _ pos _ _ -> (pos, pos)
+
+let bounds : bytes -> u32 -> u8 -> u32 -> (u32, u32) / diverge :=
+  | src i _   1    -> (i, find_lf src i)
+  | src i sep need -> bounds_rest src i sep (need - 1)
 
 let flush : i64 -> u32 -> i64 / fail problem :=
   | sum 0    -> sum
@@ -531,34 +564,112 @@ let flush : i64 -> u32 -> i64 / fail problem :=
 // Keep the last record intact because END may name any field.
 // Flush non-negative terms before a signed one can hide an earlier overflow.
 let reduce :
-  ref program -> bytes -> u8 -> u32 -> u32 -> u32 -> i64 -> u32 -> u32 ->
-    () / io, fail problem, diverge :=
-  | p b sep target i nr sum part last when i < slice.len b -> (
+  ref program -> slice condition -> bytes -> u8 -> u32 -> u32 -> u32 -> i64 -> u32 ->
+    u32 -> () / io, fail problem, diverge :=
+  | p tests b sep target i nr sum part last when i < slice.len b -> (
     let (start, end) := bounds b i sep target;
     let (n, stop) := prefix b start 0;
     match n with
       | _ when start < stop ∧ n < 429496729 ∧ part ≤ 0xffffffff - n ->
-        reduce p b sep target (end + 1) (nr + 1) sum (part + n) i
+        reduce p tests b sep target (end + 1) (nr + 1) sum (part + n) i
       | _ -> (
         match end with
           | _ when start ≤ end ∧ end ≤ slice.len b -> (
             let x    := integer (field b[start..end] 0 sep 1);
             let next := plus (flush sum part) x;
-            reduce p b sep target (end + 1) (nr + 1) next 0 i
+            reduce p tests b sep target (end + 1) (nr + 1) next 0 i
           )
           | _                                      -> fail overflow
       )
   )
-  | p b sep _ i nr sum part last -> rows p b sep i nr (flush sum part) (0 < nr) last
+  | p tests b sep _ i nr sum part last ->
+    rows p tests b sep i nr (flush sum part) (0 < nr) last
 
-let records : ref program -> bytes -> u8 -> () / io, fail problem, diverge :=
-  | p b sep -> match p.tests with
-    | nil when ¬(sep = 32) ∧ (sep < 48 ∨ 57 < sep) -> (
+// Fast path for equality filter with unit count (e.g. NR>1 && $5==500 {n++}).
+// Uses the same SWAR bounds finder to skip straight to the target column and line end.
+let count_eq :
+  ref program -> slice condition -> bytes -> u8 -> u32 -> u32 -> u32 -> u32 -> u32 ->
+    bool -> u32 -> () / io, fail problem, diverge :=
+  | p tests b sep target want i nr matched set last when i < slice.len b -> (
+    let (start, end) := bounds b i sep target;
+    let (n, stop) := prefix b start 0;
+    match n with
+      | _ when start < stop ∧ n < 429496729 -> (
+        match n with
+          | _ when n = want ->
+            count_eq p tests b sep target want (end + 1) (nr + 1) (matched + 1) true i
+          | _ -> count_eq p tests b sep target want (end + 1) (nr + 1) matched set i
+      )
+      | _ -> (
+        match end with
+          | _ when start ≤ end ∧ end ≤ slice.len b -> (
+            let x := integer (field b[start..end] 0 sep 1);
+            match x with
+              | _ when x = i64 want ->
+                count_eq p tests b sep target want (end + 1) (nr + 1) (
+                  matched + 1
+                ) true i
+              | _ -> count_eq p tests b sep target want (end + 1) (nr + 1) matched set i
+          )
+          | _                                      -> fail overflow
+      )
+  )
+  | p tests b sep _ _ i nr matched set last ->
+    rows p tests b sep i nr (i64 matched) set last
+
+let skip_rows :
+  ref program -> slice condition -> bytes -> u8 -> u32 -> u32 -> u32 -> u32 -> u32 ->
+    u32 -> () / io, fail problem, diverge :=
+  | p tests b sep target want left i nr last when 0 < left ∧ i < slice.len b -> (
+    let end := find_lf b i;
+    skip_rows p tests b sep target want (left - 1) (end + 1) (nr + 1) i
+  )
+  | p tests b sep target want _ i nr last ->
+    count_eq p tests b sep target want i nr 0 false last
+
+// Match a leading lower bound on NR (e.g. NR > k, NR >= k, k < NR, k <= NR)
+// and return how many leading records to skip without evaluating later predicates.
+let nr_skip : ref condition -> option u32 :=
+  | test -> match (test.left, test.op, test.right) with
+    | (ordinal, higher, literal k) when k ≤ 0 -> some 0
+    | (ordinal, higher, literal k) when 0 ≤ k ∧ k ≤ 4294967295 -> some (u32 k)
+    | (ordinal, at_least, literal k) when k ≤ 1                -> some 0
+    | (ordinal, at_least, literal k) when 1 ≤ k ∧ k ≤ 4294967295 -> some (u32 k - 1)
+    | (literal k, lower, ordinal) when k ≤ 0 -> some 0
+    | (literal k, lower, ordinal) when 0 ≤ k ∧ k ≤ 4294967295 -> some (u32 k)
+    | (literal k, at_most, ordinal) when k ≤ 1                -> some 0
+    | (literal k, at_most, ordinal) when 1 ≤ k ∧ k ≤ 4294967295 -> some (u32 k - 1)
+    | _                                                         -> none
+
+let eq_column_lit : ref condition -> option (u32, u32) :=
+  | test -> match (test.left, test.op, test.right) with
+    | (column k, equal, literal v) when 0 < k ∧ 0 ≤ v ∧ v < 429496729 -> some (k, u32 v)
+    | (literal v, equal, column k) when 0 < k ∧ 0 ≤ v ∧ v < 429496729 -> some (k, u32 v)
+    | _                                                               -> none
+
+let records :
+  ref program -> slice condition -> bytes -> u8 -> () / io, fail problem, diverge :=
+  | p tests b sep -> match slice.len tests with
+    | 0 when ¬(sep = 32) ∧ (sep < 48 ∨ 57 < sep) -> (
       match p.body with
-        | add (column k) when 0 < k -> reduce p b sep k 0 0 0 0 0
-        | _                         -> rows p b sep 0 0 0 false 0
+        | add (column k) when 0 < k -> reduce p tests b sep k 0 0 0 0 0
+        | _                         -> rows p tests b sep 0 0 0 false 0
     )
-    | _                                            -> rows p b sep 0 0 0 false 0
+    | 1 when ¬(sep = 32) ∧ (sep < 48 ∨ 57 < sep) -> (
+      let test := tests[0];
+      match (p.body, eq_column_lit (ref test)) with
+        | (add (literal 1), some (k, v)) -> count_eq p tests b sep k v 0 0 0 false 0
+        | _                              -> rows p tests b sep 0 0 0 false 0
+    )
+    | 2 when ¬(sep = 32) ∧ (sep < 48 ∨ 57 < sep) -> (
+      let first  := tests[0];
+      let second := tests[1];
+      match (p.body, nr_skip (ref first), eq_column_lit (ref second)) with
+        | (add (literal 1), some skip_n, some (k, v)) ->
+          skip_rows p tests b sep k v skip_n 0 0 0
+        | _ -> rows p tests b sep 0 0 0 false 0
+    )
+    | _                                          -> rows p tests b sep 0 0 0 false 0
 
 let stop : string -> exit / io :=
   | message -> (
@@ -567,9 +678,9 @@ let stop : string -> exit / io :=
   )
 
 let input :
-  ref program -> u8 -> u32 ->
+  ref program -> slice condition -> u8 -> u32 ->
     exit / io, fs.read, alloc, state, fail oom, fail problem, diverge :=
-  | p sep index -> (
+  | p tests sep index -> (
     let room := arena 67108864;
     let data := mut (vec.empty_in room ());
     match argument (index + 1) with
@@ -584,7 +695,7 @@ let input :
         match loaded with
           | err cause -> stop (reason cause)
           | ok _ -> (
-            let _ := records p (vec.view data) sep;
+            let _ := records p tests (vec.view data) sep;
             success
           )
       )
@@ -604,8 +715,10 @@ let run :
   | sep index -> match argument index with
     | none -> fail syntax
     | some source -> (
-      let p := parse (str.bytes (string.view source));
-      input (ref p) sep (index + 1)
+      let cond_room := arena 4096;
+      let tests     := mut (vec.empty_in cond_room ());
+      let p         := parse (str.bytes (string.view source)) tests;
+      input (ref p) (vec.view tests) sep (index + 1)
     )
 
 let command : () -> exit / io, fs.read, alloc, state, fail oom, fail problem, diverge :=

@@ -64,6 +64,70 @@ class AwkTests(unittest.TestCase):
             b"1\n", "NR>1 && $1==1 {print $1}", data=b"999999999999999999999999999\n1"
         )
 
+    def test_counted_equality_fast_path_and_multi_block_rows(self):
+        # Cover NR>k / NR>=k / k<NR with column==literal and literal==column across >64B lines.
+        rows = [b"header,a,b,c,99999999999999999999999999999"]
+        expected = 0
+        for k in range(1, 70):
+            val = 500 if k % 3 == 0 else 200
+            if val == 500:
+                expected += 1
+            rows.append(
+                f"{'x' * k},{'y' * (k % 7)},{'z' * (k % 11)},{'w' * (k % 13)},{val},tail{'t' * k}".encode()
+            )
+        data = b"\n".join(rows) + b"\n"
+        self.check_output(
+            f"{expected}\n".encode(),
+            "-F,",
+            "NR>1 && $5==500 {n++} END{print n}",
+            data=data,
+        )
+        self.check_output(
+            f"{expected}\n".encode(),
+            "-F,",
+            "NR>=2 && 500==$5 {n++} END{print n}",
+            data=data,
+        )
+        self.check_output(
+            f"{expected}\n".encode(),
+            "-F,",
+            "1<NR && $5==500 {n++} END{print n}",
+            data=data,
+        )
+        self.check_output(
+            f"{len(rows)}\n".encode(),
+            "-F,",
+            "NR>1 && $5==500 {n++} END{print NR}",
+            data=data,
+        )
+        self.check_output(
+            b"\n",
+            "-F,",
+            "NR>1 && $5==500 {n++} END{print n}",
+            data=b"header,a,b,c,500\n",
+        )
+        self.check_output(
+            b"0\n",
+            "-F,",
+            r'NR>1 && $5==500 {n++} END{printf "%d\n", n}',
+            data=b"header,a,b,c,500\n",
+        )
+        self.check_output(
+            b"1\n",
+            "-F,",
+            "NR>1 && $5==0 {n++} END{print n}",
+            data=b"h,1,2,3,0\na,b,c,d,\n",
+        )
+        # Overflow after skipped header must still fail with exit 2.
+        res = self.invoke(
+            "-F,",
+            "NR>1 && $5==500 {n++} END{print n}",
+            data=b"h,1,2,3,9999999999999999999999999\na,b,c,d,9223372036854775808\n",
+        )
+        self.assertEqual(res.returncode, 2)
+        self.assertEqual(res.stdout, b"")
+        self.assertEqual(res.stderr, b"lawk: integer out of range\n")
+
     def test_empty(self):
         self.check_output(b"0\n", "END{print NR}")
         self.check_output(b"\n", "$1>0 {n++} END{print n}", data=b"-2\n")
