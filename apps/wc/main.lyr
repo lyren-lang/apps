@@ -9,6 +9,7 @@ let env.core.(
   result.(err, ok, result),
   text.(bytes, str, string),
 )
+
 let env.std.(fs, host, num.u64, text)
 
 let lines : u32 := 1
@@ -167,7 +168,11 @@ let blocks :
         | _ -> newlines n 0 block;
       let (runs, open_word) := match mask & words with
         | 0 -> (0, false)
-        | _ -> word_count n 0 inside block;
+        | _ -> word_count n 0 (
+          match inside with
+            | true  -> 1
+            | false -> 0
+        ) block;
       let (width, last) := match mask & longest with
         | 0 -> (0, 0)
         | _ -> columns 0 0 column block;
@@ -195,13 +200,22 @@ let nonzero : u64 -> u64 :=
 let total_bits : u64 -> u32 :=
   | hits -> u32 ((hits * ones) >> 56)
 
+let pair : u8 -> u8 -> u8 -> u8 -> u8 -> u8 -> u8 -> u8 -> u64 :=
+  | a b c d e f g h -> (u64 (half a b c d) | (u64 (half e f g h) << 32))
+
+let line_hits : u64 -> u64 :=
+  | x -> nonzero (x ^ 0x0a0a0a0a0a0a0a0a) ^ ones
+
 let newlines : u32 -> u32 -> bytes -> u32 :=
-  | left n data when 7 < left ∧ 7 < slice.len data -> (
-    let low  := half data[0] data[1] data[2] data[3];
-    let high := half data[4] data[5] data[6] data[7];
-    let x    := u64 low | (u64 high << 32);
-    let hits := nonzero (x ^ 0x0a0a0a0a0a0a0a0a) ^ ones;
-    newlines (left - 8) (n + total_bits hits) data[8..slice.len data]
+  | left n data when 15 < left ∧ 15 < slice.len data -> (
+    let a := line_hits (
+      pair data[0] data[1] data[2] data[3] data[4] data[5] data[6] data[7]
+    );
+    let b := line_hits (
+      pair data[8] data[9] data[10] data[11] data[12] data[13] data[14] data[15]
+    );
+    let hits := a + b;
+    newlines (left - 16) (n + total_bits hits) data[16..slice.len data]
   )
   | _ n data -> tail_lines 0 n data
 
@@ -226,21 +240,21 @@ let solid : u64 -> u64 :=
     nonzero (x ^ 0x2020202020202020) & (ones ^ controls)
   )
 
-let word_count : u32 -> u32 -> bool -> bytes -> (u32, bool) :=
-  | left n inside data when 7 < left ∧ 7 < slice.len data -> (
-    let low  := half data[0] data[1] data[2] data[3];
-    let high := half data[4] data[5] data[6] data[7];
-    let now  := solid (u64 low | (u64 high << 32));
-    let first : u64 := match inside with
-      | true  -> 1
-      | false -> 0;
-    let previous := (now << 8) | first;
-    let starts   := now & (previous ^ ones);
-    word_count (left - 8) (n + total_bits starts) (
-      decide_bool (now >> 56 = 1)
-    ) data[8..slice.len data]
+let starts : u64 -> u64 -> u64 :=
+  | now first -> now & (((now << 8) | first) ^ ones)
+
+let word_count : u32 -> u32 -> u64 -> bytes -> (u32, bool) :=
+  | left n first data when 15 < left ∧ 15 < slice.len data -> (
+    let a := solid (
+      pair data[0] data[1] data[2] data[3] data[4] data[5] data[6] data[7]
+    );
+    let b := solid (
+      pair data[8] data[9] data[10] data[11] data[12] data[13] data[14] data[15]
+    );
+    let hits := starts a first + starts b (a >> 56);
+    word_count (left - 16) (n + total_bits hits) (b >> 56) data[16..slice.len data]
   )
-  | _ n inside data -> tail_words 0 n inside data
+  | _ n first data -> tail_words 0 n (decide_bool (first = 1)) data
 
 let tail_words : u32 -> u32 -> bool -> bytes -> (u32, bool) :=
   | i n inside data when i < slice.len data -> (

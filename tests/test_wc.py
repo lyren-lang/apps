@@ -70,6 +70,32 @@ class Counts(unittest.TestCase):
                     self.run_wc("-w", data=data), f"{len(data.split())}\n".encode()
                 )
 
+    def test_packed_groups_and_short_tails(self):
+        for n in range(33):
+            data = (b"\n" * 16 + b"\x00\xff\x89\x8a\x8b\x8c\x8d\xa0a b\tc\rd\n")[:n]
+            with self.subTest(size=n):
+                self.assertEqual(
+                    self.run_wc(data=data),
+                    f"{data.count(10):7} {len(data.split()):7} {n:7}\n".encode(),
+                )
+
+    def test_word_transitions_across_groups_and_reads(self):
+        for n in (8, 16, 65536):
+            for boundary in (b"ab", b"a ", b"\tb", b"\n\n"):
+                data = b"x" * (n - 1) + boundary + b"z" * 16
+                with self.subTest(offset=n, boundary=boundary):
+                    self.assertEqual(
+                        self.run_wc("-lw", data=data),
+                        f"{data.count(10):7} {len(data.split()):7}\n".encode(),
+                    )
+
+    def test_failed_operand_between_words(self):
+        (self.root / "words").write_bytes(b"x" * 16)
+        self.assertEqual(
+            self.run_wc("-w", "words", "missing", "words", status=1),
+            b"      1 words\n      1 words\n      2 total\n",
+        )
+
     def test_file_operands(self):
         (self.root / "first").write_bytes(b"abc\n")
         (self.root / "-").write_bytes(b"ab\ncd\n")

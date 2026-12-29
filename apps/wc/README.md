@@ -25,3 +25,8 @@ names a file. Data is read in blocks of up to 64 KiB. For a byte or character
 count alone a non-empty regular file is measured by its recorded size,
 so use a pipe when working with virtual files or files changing during a read.
 An unreadable operand sets status 1. Invalid options set status 2.
+
+The line and word counters scan two groups of eight bytes at a time. Each
+byte contributes at most one hit, so adding the two groups before summing
+their hits cannot carry into a neighbouring byte. The last byte's word
+state passes to the next group, the short tail and the next read.
