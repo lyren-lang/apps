@@ -154,6 +154,18 @@ class FinderTests(unittest.TestCase):
             with self.subTest(root=root):
                 self.invoke(".", root, status=1)
 
+    def test_root_must_resolve_to_a_directory_before_opening(self):
+        os.mkfifo(self.root / "pipe")
+        (self.root / "to-pipe").symlink_to("pipe")
+        (self.root / "to-file").symlink_to("note.txt")
+        (self.root / "to-src").symlink_to("src", target_is_directory=True)
+        for root in ("pipe", "to-pipe", "to-file"):
+            with self.subTest(root=root):
+                self.invoke(".", root, status=1)
+                self.invoke("-d", "0", ".", root, status=1)
+        self.assertEqual(self.invoke("^report", "to-src"), "to-src/report.log\n")
+        self.invoke("[", "pipe", status=2)
+
     def test_help_and_usage(self):
         self.assertIn("Usage: lfd", self.invoke("--help"))
         for args in (

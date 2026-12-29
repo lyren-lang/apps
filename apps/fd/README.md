@@ -25,7 +25,8 @@ Lyren's standard regex engine compiles the pattern once in a 4 MB arena.
 Matching ignores ASCII case unless the pattern contains an ASCII capital.
 The regex syntax and smart-case detection can differ from bfd. Paths must
 be UTF-8. The walk never descends through links found within the tree.
-A symlink supplied as the root is resolved when opening the directory.
+An explicit root must resolve to a directory. The search follows a link
+at the root and rejects a named pipe without waiting for a writer.
 
 This subset does not process ignore files, follow discovered links, match
 full paths, combine short flags or search multiple roots. Use `--help` for

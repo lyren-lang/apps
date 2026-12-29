@@ -9,7 +9,10 @@ let env.core.(
 )
 let env.std.(
   fs, fs.path,
-  host.(arguments, exit, failure, io_error, print, reason, success, warn, write_output),
+  host.(
+    arguments, exit, failure, io_error, no_directory, print, reason, success, warn,
+    write_output
+  ),
   list.(list, nil, cons, any),
   num.u32, regex, text, text.ascii, text.builder,
 )
@@ -131,18 +134,26 @@ let search :
         let original := regex.problem (at := offset, what := issue.what);
         bad "${regex.message original}"
       )
-      | ok re     ->
-        match with (
-          attempt io_error
-        ) (
-          walk rules re (cons ((root, depth), nil)) (builder.empty_in output_space)
-        ) with
-          | ok _ -> success
-          | err cause -> (
-            warn "lfd: ${reason cause}";
-            failure 1
-          )
+      | ok re     -> match with (attempt io_error) (
+        check_root root;
+        walk rules re (cons ((root, depth), nil)) (builder.empty_in output_space)
+      ) with
+        | ok _ -> success
+        | err cause -> (
+          warn "lfd: ${reason cause}";
+          failure 1
+        )
   )
+
+// Opening a named pipe to read its entries would wait for a writer.
+let check_root : ref string -> () / fs.read, fail io_error :=
+  | root -> match string.view root with
+    | "" -> ()
+    | _  -> match fs.metadata root with
+      | err cause -> fail cause
+      | ok info   -> match info.kind with
+        | fs.directory -> ()
+        | _            -> fail no_directory
 
 let contents : ref string -> result fs.listing io_error / fs.read :=
   | dir -> match string.view dir with
