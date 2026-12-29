@@ -1,5 +1,7 @@
 let env.std.(
   cmp.(ordering, equal, less, greater, words),
+  cpu,
+  cpu.(avx2, has),
   fs, host, num.u32,
   host.(exit, failure, success),
   vec,
@@ -15,6 +17,7 @@ let env.core.(
   num.(u8, u32, u64),
   option.(none, option, some),
   result.(err, ok),
+  simd.(simd),
   text.(bytes, str, string),
 )
 
@@ -175,16 +178,156 @@ let collect :
   )
   | _ _ _ _ -> ()
 
-let collect_lex :
-  bytes -> u32 -> mut (vec lex_row) ->
-    () / alloc, fail oom, fail bounds, state, diverge :=
-  | data i rows when i < slice.len data -> (
-    let stop := end_line data[i..slice.len data] i;
-    match vec.push (lex_row (start := i, stop := stop, key := 0)) rows with
-      | err _ -> fail (oom ())
-      | ok _  -> collect_lex data (stop + 1) rows
+let end_line16 : bytes -> u32 -> simd u8 16 -> u32 / diverge :=
+  | data i lf when 16 ≤ slice.len data -> (
+    match simd.any (simd.eq (simd.load data[0..16]) lf) with
+      | false -> end_line16 data[16..slice.len data] (i + 16) lf
+      | true  -> end_line data i
   )
-  | _ _ _ -> ()
+  | data i _ -> end_line data i
+
+let end_line32 : has avx2 -> bytes -> u32 -> simd u8 32 -> u32 / diverge :=
+  | pf data i lf when 32 ≤ slice.len data -> (
+    match simd.any (simd.eq (simd.load data[0..32]) lf) with
+      | false -> end_line32 pf data[32..slice.len data] (i + 32) lf
+      | true  -> end_line data i
+  )
+  | _ data i _ -> end_line data i
+
+let backfill_key :
+  u32 -> u32 -> u64 -> mut (vec lex_row) -> () / fail bounds, state, diverge :=
+  | i hi k rows when i < hi -> (
+    rows[i].key := k;
+    backfill_key (i + 1) hi k rows
+  )
+  | _ _ _ _ -> ()
+
+let collect_lex_w0_16 :
+  bytes -> u32 -> simd u8 16 -> u64 -> u32 -> u64 -> mut (vec lex_row) ->
+    (u32, u32, u64) / alloc, fail oom, fail bounds, state, diverge :=
+  | data i lf first_w0 safe0 diff0 rows when i < slice.len data -> (
+    let stop := end_line16 data[i..slice.len data] i lf;
+    let len  := stop - i;
+    let w0   := load_key64 data i stop;
+    match vec.push (lex_row (start := i, stop := stop, key := w0)) rows with
+      | err _ -> fail (oom ())
+      | ok _  ->
+        collect_lex_w0_16 data (stop + 1) lf first_w0 (u32.least safe0 len) (
+          diff0 | (w0 ^ first_w0)
+        ) rows
+  )
+  | _ _ _ _ safe0 diff0 _ -> (0, safe0, diff0)
+
+let collect_lex_w0_32 :
+  has avx2 -> bytes -> u32 -> simd u8 32 -> u64 -> u32 -> u64 -> mut (vec lex_row) ->
+    (u32, u32, u64) / alloc, fail oom, fail bounds, state, diverge :=
+  | pf data i lf first_w0 safe0 diff0 rows when i < slice.len data -> (
+    let stop := end_line32 pf data[i..slice.len data] i lf;
+    let len  := stop - i;
+    let w0   := load_key64 data i stop;
+    match vec.push (lex_row (start := i, stop := stop, key := w0)) rows with
+      | err _ -> fail (oom ())
+      | ok _  ->
+        collect_lex_w0_32 pf data (stop + 1) lf first_w0 (u32.least safe0 len) (
+          diff0 | (w0 ^ first_w0)
+        ) rows
+  )
+  | _ _ _ _ _ safe0 diff0 _ -> (0, safe0, diff0)
+
+let collect_lex_w1_16 :
+  bytes -> u32 -> simd u8 16 -> u64 -> u64 -> u32 -> u64 -> mut (vec lex_row) ->
+    (u32, u32, u64) / alloc, fail oom, fail bounds, state, diverge :=
+  | data i lf first_w0 first_w1 safe1 diff1 rows when i < slice.len data -> (
+    let stop := end_line16 data[i..slice.len data] i lf;
+    let len  := stop - i;
+    let w0   := load_key64 data i stop;
+    match len with
+      | n when 8 ≤ n ∧ (w0 = first_w0) -> (
+        let w1 := load_key64 data (i + 8) stop;
+        match vec.push (lex_row (start := i, stop := stop, key := w1)) rows with
+          | err _ -> fail (oom ())
+          | ok _  ->
+            collect_lex_w1_16 data (stop + 1) lf first_w0 first_w1 (
+              u32.least safe1 (len - 8)
+            ) (diff1 | (w1 ^ first_w1)) rows
+      )
+      | _ -> (
+        backfill_key 0 (vec.len rows) first_w0 rows;
+        match vec.push (lex_row (start := i, stop := stop, key := w0)) rows with
+          | err _ -> fail (oom ())
+          | ok _  ->
+            collect_lex_w0_16 data (stop + 1) lf first_w0 (
+              u32.least 8 len
+            ) (w0 ^ first_w0) rows
+      )
+  )
+  | _ _ _ _ _ safe1 diff1 _ -> (8, safe1, diff1)
+
+let collect_lex_w1_32 :
+  has avx2 -> bytes -> u32 -> simd u8 32 -> u64 -> u64 -> u32 -> u64 ->
+    mut (vec lex_row) ->
+    (u32, u32, u64) / alloc, fail oom, fail bounds, state, diverge :=
+  | pf data i lf first_w0 first_w1 safe1 diff1 rows when i < slice.len data -> (
+    let stop := end_line32 pf data[i..slice.len data] i lf;
+    let len  := stop - i;
+    let w0   := load_key64 data i stop;
+    match len with
+      | n when 8 ≤ n ∧ (w0 = first_w0) -> (
+        let w1 := load_key64 data (i + 8) stop;
+        match vec.push (lex_row (start := i, stop := stop, key := w1)) rows with
+          | err _ -> fail (oom ())
+          | ok _  ->
+            collect_lex_w1_32 pf data (stop + 1) lf first_w0 first_w1 (
+              u32.least safe1 (len - 8)
+            ) (diff1 | (w1 ^ first_w1)) rows
+      )
+      | _ -> (
+        backfill_key 0 (vec.len rows) first_w0 rows;
+        match vec.push (lex_row (start := i, stop := stop, key := w0)) rows with
+          | err _ -> fail (oom ())
+          | ok _  ->
+            collect_lex_w0_32 pf data (stop + 1) lf first_w0 (
+              u32.least 8 len
+            ) (w0 ^ first_w0) rows
+      )
+  )
+  | _ _ _ _ _ _ safe1 diff1 _ -> (8, safe1, diff1)
+
+let collect_lex :
+  bytes -> mut (vec lex_row) ->
+    (u32, u32, u64) / alloc, fail oom, fail bounds, state, diverge :=
+  | data rows when 0 < slice.len data -> (
+    let stop0 := end_line data 0;
+    let len0  := stop0;
+    let w0    := load_key64 data 0 stop0;
+    match 8 ≤ len0 with
+      | true  -> (
+        let w1 := load_key64 data 8 stop0;
+        match vec.push (lex_row (start := 0, stop := stop0, key := w1)) rows with
+          | err _ -> fail (oom ())
+          | ok _  -> match cpu.find avx2 with
+            | some pf ->
+              collect_lex_w1_32 pf data (stop0 + 1) (simd.splat 32 (u8 10)) w0 w1 (
+                u32.least 8 (len0 - 8)
+              ) 0 rows
+            | none    ->
+              collect_lex_w1_16 data (stop0 + 1) (simd.splat 16 (u8 10)) w0 w1 (
+                u32.least 8 (len0 - 8)
+              ) 0 rows
+      )
+      | false -> (
+        match vec.push (lex_row (start := 0, stop := stop0, key := w0)) rows with
+          | err _ -> fail (oom ())
+          | ok _  -> match cpu.find avx2 with
+            | some pf ->
+              collect_lex_w0_32 pf data (stop0 + 1) (
+                simd.splat 32 (u8 10)
+              ) w0 len0 0 rows
+            | none    ->
+              collect_lex_w0_16 data (stop0 + 1) (simd.splat 16 (u8 10)) w0 len0 0 rows
+      )
+  )
+  | _ _ -> (0, 0, 0)
 
 let capacity : u32 -> u32 -> u32 / diverge :=
   | n k when 16 * k < n ∧ k < 262144 -> capacity n (2 * k)
@@ -344,14 +487,20 @@ let sort_lex :
     exit / alloc, fail oom, fail bounds, io, state, diverge :=
   | flags data output -> (
     let rows := mut (vec.empty_in desk ());
-    collect_lex data 0 rows;
+    let (depth, safe, diff) := collect_lex data rows;
+    let n     := vec.len rows;
     let spare := mut (vec.empty_in desk ());
     match vec.append (vec.view rows) spare with
       | err _ -> fail (oom ())
-      | ok _  -> radix_lex data 0 (vec.len rows) 0 false rows spare;
+      | ok _  -> match n < 24 with
+        | true  -> merge_sort_lex data 0 0 n rows spare
+        | false -> match safe with
+          | 0               -> radix_lex data 0 n depth false rows spare
+          | 8 when diff = 0 -> radix_lex data 0 n (depth + 8) false rows spare
+          | _               -> radix_window data depth 0 safe diff 0 n false rows spare;
     match flags with
-      | 0 -> emit_lex_plain data (vec.view rows) 0 (vec.len rows) output
-      | _ -> emit_lex data flags (vec.view rows) 0 (vec.len rows) output
+      | 0 -> emit_lex_plain data (vec.view rows) 0 n output
+      | _ -> emit_lex data flags (vec.view rows) 0 n output
   )
 
 // Prune a decimal subtree when none of its prefix intervals meet the range.
@@ -625,7 +774,7 @@ let groups_window :
       | 0 -> ()
       | 1 -> finish_lex flipped lo hi rows spare
       | n when n < 24 -> (
-        insertion_lex data (depth + next_pos) lo (lo + 1) hi rows;
+        insertion_lex_keyed data (depth + safe) lo (lo + 1) hi rows;
         finish_lex flipped lo hi rows spare
       )
       | _ when next_pos < safe -> (
@@ -754,6 +903,35 @@ let compare_lex_rows :
       | _            -> a < b
   )
   | data x y depth -> lexical data (x.start + depth) (y.start + depth)
+
+let compare_lex_keyed :
+  bytes -> lex_row -> lex_row -> u32 -> bool / fail bounds, diverge :=
+  | data x y next_depth -> match x.key with
+    | k when k < y.key -> true
+    | k when y.key < k -> false
+    | _                -> compare_lex_rows data x y next_depth
+
+let insert_lex_keyed :
+  bytes -> u32 -> u32 -> u32 -> lex_row -> mut (vec lex_row) ->
+    () / fail bounds, state, diverge :=
+  | data next_depth lo i item rows ->
+    match lo < i ∧ compare_lex_keyed data item rows[i - 1] next_depth with
+      | true  -> (
+        rows[i] := rows[i - 1];
+        insert_lex_keyed data next_depth lo (i - 1) item rows
+      )
+      | false -> (
+        rows[i] := item;
+      )
+
+let insertion_lex_keyed :
+  bytes -> u32 -> u32 -> u32 -> u32 -> mut (vec lex_row) ->
+    () / fail bounds, state, diverge :=
+  | data next_depth lo i hi rows when i < hi -> (
+    insert_lex_keyed data next_depth lo i rows[i] rows;
+    insertion_lex_keyed data next_depth lo (i + 1) hi rows
+  )
+  | _ _ _ _ _ _ -> ()
 
 let insertion_lex :
   bytes -> u32 -> u32 -> u32 -> u32 -> mut (vec lex_row) ->

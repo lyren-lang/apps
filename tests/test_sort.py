@@ -349,6 +349,18 @@ class SortTests(unittest.TestCase):
         self.check_output(ndata, lines(sorted(nums, reverse=True)), "-r")
         self.check_output(ndata, lines(sorted(set(nums), reverse=True)), "-ru")
 
+        # Exercise SIMD newline scanning across 16/32B boundaries, shared >8B prefixes,
+        # mixed-prefix backfill, and keyed insertion sort on small buckets.
+        shared = [
+            f"2026-12-10T12:{i % 60:02}:{i % 59:02}Z {'x' * (i % 40)} id={i:04}".encode()
+            for i in range(120)
+        ]
+        rng.shuffle(shared)
+        self.check_output(lines(shared), lines(sorted(shared)))
+        mixed = shared[:30] + [b"0000", b"zzzz", b"a" * 33, b"b" * 16] + shared[30:60]
+        self.check_output(lines(mixed), lines(sorted(mixed)))
+        self.check_output(lines(mixed), lines(sorted(mixed, reverse=True)), "-r")
+
 
 if __name__ == "__main__":
     unittest.main()
