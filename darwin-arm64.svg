@@ -4,9 +4,9 @@
 <rect width="100%" height="100%" fill="#fff" rx="12"/>
 <g font-family="system-ui, sans-serif" fill="#172033" font-size="15">
 <text x="24" y="36" font-size="23" font-weight="700">Apple silicon · macOS</text>
-<text x="1016" y="35" text-anchor="end">2026-12-29 · a36ef27d43</text>
+<text x="1016" y="35" text-anchor="end">2026-12-29 · e50bf7f858</text>
 <text x="24" y="62" >Apple M1 (Virtual)  ·  6 runs  ·  median ms  ·  shorter is faster  ·  scale varies by row</text>
-<text x="24" y="87" >Lyren c11f6e1cae1c  ·  Blood 0.0.26 / 3f40e349e1</text>
+<text x="24" y="87" >Lyren 253c93bf5e5c  ·  Blood 0.0.26 / 3f40e349e1</text>
 <rect y="100" width="1040" height="32" fill="#edf2f7"/>
 <text x="24" y="121" font-weight="600">Command / workload</text>
 <text x="677" y="121" fill="#0369a1" text-anchor="end" font-weight="700">Lyren</text>
@@ -15,259 +15,259 @@
 <text x="904" y="121" font-weight="600">Reference CLI</text>
 <text x="24" y="162" font-weight="700">awk</text>
 <text x="79" y="162" >tsv_sum</text>
-<rect x="252" y="141" width="112.55" height="8" rx="2" fill="#0369a1"/>
-<text x="677" y="162" fill="#0369a1" text-anchor="end" font-family="monospace">30.936</text>
-<rect x="252" y="152" width="41.85" height="8" rx="2" fill="#be3a50"/>
-<text x="774" y="162" fill="#be3a50" text-anchor="end" font-family="monospace">11.502</text>
+<rect x="252" y="141" width="108.38" height="8" rx="2" fill="#0369a1"/>
+<text x="677" y="162" fill="#0369a1" text-anchor="end" font-family="monospace">29.538</text>
+<rect x="252" y="152" width="44.15" height="8" rx="2" fill="#be3a50"/>
+<text x="774" y="162" fill="#be3a50" text-anchor="end" font-family="monospace">12.034</text>
 <rect x="252" y="163" width="333.00" height="8" rx="2" fill="#6b7280"/>
-<text x="880" y="162" fill="#6b7280" text-anchor="end" font-family="monospace">91.529</text>
+<text x="880" y="162" fill="#6b7280" text-anchor="end" font-family="monospace">90.757</text>
 <text x="904" y="162" >gawk</text>
 <rect y="181" width="1040" height="49" fill="#f6f8fb"/>
 <text x="24" y="211" font-weight="700">awk</text>
 <text x="79" y="211" >csv_errors</text>
-<rect x="252" y="190" width="111.67" height="8" rx="2" fill="#0369a1"/>
-<text x="677" y="211" fill="#0369a1" text-anchor="end" font-family="monospace">43.923</text>
-<rect x="252" y="201" width="111.33" height="8" rx="2" fill="#be3a50"/>
-<text x="774" y="211" fill="#be3a50" text-anchor="end" font-family="monospace">43.789</text>
+<rect x="252" y="190" width="99.52" height="8" rx="2" fill="#0369a1"/>
+<text x="677" y="211" fill="#0369a1" text-anchor="end" font-family="monospace">35.958</text>
+<rect x="252" y="201" width="112.09" height="8" rx="2" fill="#be3a50"/>
+<text x="774" y="211" fill="#be3a50" text-anchor="end" font-family="monospace">40.500</text>
 <rect x="252" y="212" width="333.00" height="8" rx="2" fill="#6b7280"/>
-<text x="880" y="211" fill="#6b7280" text-anchor="end" font-family="monospace">130.974</text>
+<text x="880" y="211" fill="#6b7280" text-anchor="end" font-family="monospace">120.317</text>
 <text x="904" y="211" >gawk</text>
 <text x="24" y="260" font-weight="700">diff</text>
 <text x="79" y="260" >unified50k</text>
-<rect x="252" y="239" width="333.00" height="8" rx="2" fill="#0369a1"/>
-<text x="677" y="260" fill="#0369a1" text-anchor="end" font-family="monospace">26.070</text>
-<rect x="252" y="250" width="68.04" height="8" rx="2" fill="#be3a50"/>
-<text x="774" y="260" fill="#be3a50" text-anchor="end" font-family="monospace">5.327</text>
-<rect x="252" y="261" width="124.27" height="8" rx="2" fill="#6b7280"/>
-<text x="880" y="260" fill="#6b7280" text-anchor="end" font-family="monospace">9.729</text>
+<rect x="252" y="239" width="258.57" height="8" rx="2" fill="#0369a1"/>
+<text x="677" y="260" fill="#0369a1" text-anchor="end" font-family="monospace">6.470</text>
+<rect x="252" y="250" width="160.94" height="8" rx="2" fill="#be3a50"/>
+<text x="774" y="260" fill="#be3a50" text-anchor="end" font-family="monospace">4.027</text>
+<rect x="252" y="261" width="333.00" height="8" rx="2" fill="#6b7280"/>
+<text x="880" y="260" fill="#6b7280" text-anchor="end" font-family="monospace">8.333</text>
 <text x="904" y="260" >diff</text>
 <rect y="279" width="1040" height="49" fill="#f6f8fb"/>
 <text x="24" y="309" font-weight="700">du</text>
 <text x="79" y="309" >tree_sb_1t</text>
-<rect x="252" y="288" width="302.22" height="8" rx="2" fill="#0369a1"/>
-<text x="677" y="309" fill="#0369a1" text-anchor="end" font-family="monospace">24.939</text>
-<rect x="252" y="299" width="148.39" height="8" rx="2" fill="#be3a50"/>
-<text x="774" y="309" fill="#be3a50" text-anchor="end" font-family="monospace">12.245</text>
+<rect x="252" y="288" width="209.76" height="8" rx="2" fill="#0369a1"/>
+<text x="677" y="309" fill="#0369a1" text-anchor="end" font-family="monospace">20.500</text>
+<rect x="252" y="299" width="104.54" height="8" rx="2" fill="#be3a50"/>
+<text x="774" y="309" fill="#be3a50" text-anchor="end" font-family="monospace">10.216</text>
 <rect x="252" y="310" width="333.00" height="8" rx="2" fill="#6b7280"/>
-<text x="880" y="309" fill="#6b7280" text-anchor="end" font-family="monospace">27.479</text>
+<text x="880" y="309" fill="#6b7280" text-anchor="end" font-family="monospace">32.545</text>
 <text x="904" y="309" >du</text>
 <text x="24" y="358" font-weight="700">du</text>
 <text x="79" y="358" >tree_b_1t</text>
-<rect x="252" y="337" width="244.86" height="8" rx="2" fill="#0369a1"/>
-<text x="677" y="358" fill="#0369a1" text-anchor="end" font-family="monospace">27.677</text>
-<rect x="252" y="348" width="114.74" height="8" rx="2" fill="#be3a50"/>
-<text x="774" y="358" fill="#be3a50" text-anchor="end" font-family="monospace">12.969</text>
+<rect x="252" y="337" width="207.51" height="8" rx="2" fill="#0369a1"/>
+<text x="677" y="358" fill="#0369a1" text-anchor="end" font-family="monospace">23.654</text>
+<rect x="252" y="348" width="106.29" height="8" rx="2" fill="#be3a50"/>
+<text x="774" y="358" fill="#be3a50" text-anchor="end" font-family="monospace">12.116</text>
 <rect x="252" y="359" width="333.00" height="8" rx="2" fill="#6b7280"/>
-<text x="880" y="358" fill="#6b7280" text-anchor="end" font-family="monospace">37.639</text>
+<text x="880" y="358" fill="#6b7280" text-anchor="end" font-family="monospace">37.959</text>
 <text x="904" y="358" >du</text>
 <rect y="377" width="1040" height="49" fill="#f6f8fb"/>
 <text x="24" y="407" font-weight="700">fd</text>
 <text x="79" y="407" >tree_ext</text>
-<rect x="252" y="386" width="311.94" height="8" rx="2" fill="#0369a1"/>
-<text x="677" y="407" fill="#0369a1" text-anchor="end" font-family="monospace">16.785</text>
-<rect x="252" y="397" width="168.21" height="8" rx="2" fill="#be3a50"/>
-<text x="774" y="407" fill="#be3a50" text-anchor="end" font-family="monospace">9.051</text>
+<rect x="252" y="386" width="176.69" height="8" rx="2" fill="#0369a1"/>
+<text x="677" y="407" fill="#0369a1" text-anchor="end" font-family="monospace">10.528</text>
+<rect x="252" y="397" width="178.03" height="8" rx="2" fill="#be3a50"/>
+<text x="774" y="407" fill="#be3a50" text-anchor="end" font-family="monospace">10.608</text>
 <rect x="252" y="408" width="333.00" height="8" rx="2" fill="#6b7280"/>
-<text x="880" y="407" fill="#6b7280" text-anchor="end" font-family="monospace">17.919</text>
+<text x="880" y="407" fill="#6b7280" text-anchor="end" font-family="monospace">19.842</text>
 <text x="904" y="407" >fd</text>
 <text x="24" y="456" font-weight="700">fd</text>
 <text x="79" y="456" >tree_match</text>
-<rect x="252" y="435" width="215.71" height="8" rx="2" fill="#0369a1"/>
-<text x="677" y="456" fill="#0369a1" text-anchor="end" font-family="monospace">11.387</text>
-<rect x="252" y="446" width="179.28" height="8" rx="2" fill="#be3a50"/>
-<text x="774" y="456" fill="#be3a50" text-anchor="end" font-family="monospace">9.463</text>
+<rect x="252" y="435" width="191.83" height="8" rx="2" fill="#0369a1"/>
+<text x="677" y="456" fill="#0369a1" text-anchor="end" font-family="monospace">10.429</text>
+<rect x="252" y="446" width="174.78" height="8" rx="2" fill="#be3a50"/>
+<text x="774" y="456" fill="#be3a50" text-anchor="end" font-family="monospace">9.502</text>
 <rect x="252" y="457" width="333.00" height="8" rx="2" fill="#6b7280"/>
-<text x="880" y="456" fill="#6b7280" text-anchor="end" font-family="monospace">17.578</text>
+<text x="880" y="456" fill="#6b7280" text-anchor="end" font-family="monospace">18.105</text>
 <text x="904" y="456" >fd</text>
 <rect y="475" width="1040" height="49" fill="#f6f8fb"/>
 <text x="24" y="505" font-weight="700">grep</text>
 <text x="79" y="505" >log_count_1t</text>
 <rect x="252" y="484" width="333.00" height="8" rx="2" fill="#0369a1"/>
-<text x="677" y="505" fill="#0369a1" text-anchor="end" font-family="monospace">44.474</text>
-<rect x="252" y="495" width="83.99" height="8" rx="2" fill="#be3a50"/>
-<text x="774" y="505" fill="#be3a50" text-anchor="end" font-family="monospace">11.218</text>
-<rect x="252" y="506" width="98.70" height="8" rx="2" fill="#6b7280"/>
-<text x="880" y="505" fill="#6b7280" text-anchor="end" font-family="monospace">13.182</text>
+<text x="677" y="505" fill="#0369a1" text-anchor="end" font-family="monospace">19.282</text>
+<rect x="252" y="495" width="181.98" height="8" rx="2" fill="#be3a50"/>
+<text x="774" y="505" fill="#be3a50" text-anchor="end" font-family="monospace">10.537</text>
+<rect x="252" y="506" width="205.27" height="8" rx="2" fill="#6b7280"/>
+<text x="880" y="505" fill="#6b7280" text-anchor="end" font-family="monospace">11.886</text>
 <text x="904" y="505" >rg</text>
 <text x="24" y="554" font-weight="700">grep</text>
 <text x="79" y="554" >log_regex_1t</text>
-<rect x="252" y="533" width="333.00" height="8" rx="2" fill="#0369a1"/>
-<text x="677" y="554" fill="#0369a1" text-anchor="end" font-family="monospace">254.235</text>
-<rect x="252" y="544" width="32.51" height="8" rx="2" fill="#be3a50"/>
-<text x="774" y="554" fill="#be3a50" text-anchor="end" font-family="monospace">24.820</text>
-<rect x="252" y="555" width="93.85" height="8" rx="2" fill="#6b7280"/>
-<text x="880" y="554" fill="#6b7280" text-anchor="end" font-family="monospace">71.653</text>
+<rect x="252" y="533" width="285.10" height="8" rx="2" fill="#0369a1"/>
+<text x="677" y="554" fill="#0369a1" text-anchor="end" font-family="monospace">48.669</text>
+<rect x="252" y="544" width="123.79" height="8" rx="2" fill="#be3a50"/>
+<text x="774" y="554" fill="#be3a50" text-anchor="end" font-family="monospace">21.133</text>
+<rect x="252" y="555" width="333.00" height="8" rx="2" fill="#6b7280"/>
+<text x="880" y="554" fill="#6b7280" text-anchor="end" font-family="monospace">56.847</text>
 <text x="904" y="554" >rg</text>
 <rect y="573" width="1040" height="49" fill="#f6f8fb"/>
 <text x="24" y="603" font-weight="700">grep</text>
 <text x="79" y="603" >tree_count_1t</text>
-<rect x="252" y="582" width="333.00" height="8" rx="2" fill="#0369a1"/>
-<text x="677" y="603" fill="#0369a1" text-anchor="end" font-family="monospace">202.564</text>
-<rect x="252" y="593" width="301.61" height="8" rx="2" fill="#be3a50"/>
-<text x="774" y="603" fill="#be3a50" text-anchor="end" font-family="monospace">183.472</text>
-<rect x="252" y="604" width="332.29" height="8" rx="2" fill="#6b7280"/>
-<text x="880" y="603" fill="#6b7280" text-anchor="end" font-family="monospace">202.132</text>
+<rect x="252" y="582" width="298.32" height="8" rx="2" fill="#0369a1"/>
+<text x="677" y="603" fill="#0369a1" text-anchor="end" font-family="monospace">92.589</text>
+<rect x="252" y="593" width="298.81" height="8" rx="2" fill="#be3a50"/>
+<text x="774" y="603" fill="#be3a50" text-anchor="end" font-family="monospace">92.740</text>
+<rect x="252" y="604" width="333.00" height="8" rx="2" fill="#6b7280"/>
+<text x="880" y="603" fill="#6b7280" text-anchor="end" font-family="monospace">103.352</text>
 <text x="904" y="603" >rg</text>
 <text x="24" y="652" font-weight="700">hash</text>
 <text x="79" y="652" >sha256_log50m</text>
 <rect x="252" y="631" width="333.00" height="8" rx="2" fill="#0369a1"/>
-<text x="677" y="652" fill="#0369a1" text-anchor="end" font-family="monospace">516.818</text>
-<rect x="252" y="642" width="28.14" height="8" rx="2" fill="#be3a50"/>
-<text x="774" y="652" fill="#be3a50" text-anchor="end" font-family="monospace">43.668</text>
-<rect x="252" y="653" width="179.08" height="8" rx="2" fill="#6b7280"/>
-<text x="880" y="652" fill="#6b7280" text-anchor="end" font-family="monospace">277.926</text>
+<text x="677" y="652" fill="#0369a1" text-anchor="end" font-family="monospace">217.228</text>
+<rect x="252" y="642" width="51.12" height="8" rx="2" fill="#be3a50"/>
+<text x="774" y="652" fill="#be3a50" text-anchor="end" font-family="monospace">33.350</text>
+<rect x="252" y="653" width="290.88" height="8" rx="2" fill="#6b7280"/>
+<text x="880" y="652" fill="#6b7280" text-anchor="end" font-family="monospace">189.750</text>
 <text x="904" y="652" >sha256sum</text>
 <rect y="671" width="1040" height="49" fill="#f6f8fb"/>
 <text x="24" y="701" font-weight="700">hash</text>
 <text x="79" y="701" >sha256_batch</text>
 <rect x="252" y="680" width="333.00" height="8" rx="2" fill="#0369a1"/>
-<text x="677" y="701" fill="#0369a1" text-anchor="end" font-family="monospace">1224.331</text>
-<rect x="252" y="691" width="25.03" height="8" rx="2" fill="#be3a50"/>
-<text x="774" y="701" fill="#be3a50" text-anchor="end" font-family="monospace">92.045</text>
-<rect x="252" y="702" width="168.14" height="8" rx="2" fill="#6b7280"/>
-<text x="880" y="701" fill="#6b7280" text-anchor="end" font-family="monospace">618.204</text>
+<text x="677" y="701" fill="#0369a1" text-anchor="end" font-family="monospace">543.317</text>
+<rect x="252" y="691" width="46.76" height="8" rx="2" fill="#be3a50"/>
+<text x="774" y="701" fill="#be3a50" text-anchor="end" font-family="monospace">76.291</text>
+<rect x="252" y="702" width="273.98" height="8" rx="2" fill="#6b7280"/>
+<text x="880" y="701" fill="#6b7280" text-anchor="end" font-family="monospace">447.022</text>
 <text x="904" y="701" >sha256sum</text>
 <text x="24" y="750" font-weight="700">hash</text>
 <text x="79" y="750" >blake3_log50m</text>
 <rect x="252" y="729" width="333.00" height="8" rx="2" fill="#0369a1"/>
-<text x="677" y="750" fill="#0369a1" text-anchor="end" font-family="monospace">325.889</text>
-<rect x="252" y="740" width="37.99" height="8" rx="2" fill="#be3a50"/>
-<text x="774" y="750" fill="#be3a50" text-anchor="end" font-family="monospace">37.174</text>
-<rect x="252" y="751" width="47.96" height="8" rx="2" fill="#6b7280"/>
-<text x="880" y="750" fill="#6b7280" text-anchor="end" font-family="monospace">46.934</text>
+<text x="677" y="750" fill="#0369a1" text-anchor="end" font-family="monospace">121.782</text>
+<rect x="252" y="740" width="81.48" height="8" rx="2" fill="#be3a50"/>
+<text x="774" y="750" fill="#be3a50" text-anchor="end" font-family="monospace">29.799</text>
+<rect x="252" y="751" width="103.15" height="8" rx="2" fill="#6b7280"/>
+<text x="880" y="750" fill="#6b7280" text-anchor="end" font-family="monospace">37.725</text>
 <text x="904" y="750" >b3sum</text>
 <rect y="769" width="1040" height="49" fill="#f6f8fb"/>
 <text x="24" y="799" font-weight="700">jq</text>
 <text x="79" y="799" >ndjson_levels</text>
-<rect x="252" y="778" width="76.87" height="8" rx="2" fill="#0369a1"/>
-<text x="677" y="799" fill="#0369a1" text-anchor="end" font-family="monospace">76.101</text>
-<rect x="252" y="789" width="29.73" height="8" rx="2" fill="#be3a50"/>
-<text x="774" y="799" fill="#be3a50" text-anchor="end" font-family="monospace">29.434</text>
+<rect x="252" y="778" width="54.10" height="8" rx="2" fill="#0369a1"/>
+<text x="677" y="799" fill="#0369a1" text-anchor="end" font-family="monospace">44.500</text>
+<rect x="252" y="789" width="31.99" height="8" rx="2" fill="#be3a50"/>
+<text x="774" y="799" fill="#be3a50" text-anchor="end" font-family="monospace">26.310</text>
 <rect x="252" y="800" width="333.00" height="8" rx="2" fill="#6b7280"/>
-<text x="880" y="799" fill="#6b7280" text-anchor="end" font-family="monospace">329.664</text>
+<text x="880" y="799" fill="#6b7280" text-anchor="end" font-family="monospace">273.911</text>
 <text x="904" y="799" >jq</text>
 <text x="24" y="848" font-weight="700">jq</text>
 <text x="79" y="848" >ndjson_select</text>
-<rect x="252" y="827" width="81.00" height="8" rx="2" fill="#0369a1"/>
-<text x="677" y="848" fill="#0369a1" text-anchor="end" font-family="monospace">92.859</text>
-<rect x="252" y="838" width="28.44" height="8" rx="2" fill="#be3a50"/>
-<text x="774" y="848" fill="#be3a50" text-anchor="end" font-family="monospace">32.610</text>
+<rect x="252" y="827" width="61.52" height="8" rx="2" fill="#0369a1"/>
+<text x="677" y="848" fill="#0369a1" text-anchor="end" font-family="monospace">63.599</text>
+<rect x="252" y="838" width="30.35" height="8" rx="2" fill="#be3a50"/>
+<text x="774" y="848" fill="#be3a50" text-anchor="end" font-family="monospace">31.377</text>
 <rect x="252" y="849" width="333.00" height="8" rx="2" fill="#6b7280"/>
-<text x="880" y="848" fill="#6b7280" text-anchor="end" font-family="monospace">381.758</text>
+<text x="880" y="848" fill="#6b7280" text-anchor="end" font-family="monospace">344.280</text>
 <text x="904" y="848" >jq</text>
 <rect y="867" width="1040" height="49" fill="#f6f8fb"/>
 <text x="24" y="897" font-weight="700">jq</text>
 <text x="79" y="897" >json_array_select</text>
-<rect x="252" y="876" width="80.04" height="8" rx="2" fill="#0369a1"/>
-<text x="677" y="897" fill="#0369a1" text-anchor="end" font-family="monospace">74.033</text>
-<rect x="252" y="887" width="28.07" height="8" rx="2" fill="#be3a50"/>
-<text x="774" y="897" fill="#be3a50" text-anchor="end" font-family="monospace">25.961</text>
+<rect x="252" y="876" width="48.64" height="8" rx="2" fill="#0369a1"/>
+<text x="677" y="897" fill="#0369a1" text-anchor="end" font-family="monospace">42.587</text>
+<rect x="252" y="887" width="28.62" height="8" rx="2" fill="#be3a50"/>
+<text x="774" y="897" fill="#be3a50" text-anchor="end" font-family="monospace">25.058</text>
 <rect x="252" y="898" width="333.00" height="8" rx="2" fill="#6b7280"/>
-<text x="880" y="897" fill="#6b7280" text-anchor="end" font-family="monospace">308.000</text>
+<text x="880" y="897" fill="#6b7280" text-anchor="end" font-family="monospace">291.549</text>
 <text x="904" y="897" >jq</text>
 <text x="24" y="946" font-weight="700">sed</text>
 <text x="79" y="946" >log_sub</text>
-<rect x="252" y="925" width="188.17" height="8" rx="2" fill="#0369a1"/>
-<text x="677" y="946" fill="#0369a1" text-anchor="end" font-family="monospace">110.637</text>
-<rect x="252" y="936" width="37.19" height="8" rx="2" fill="#be3a50"/>
-<text x="774" y="946" fill="#be3a50" text-anchor="end" font-family="monospace">21.867</text>
+<rect x="252" y="925" width="50.43" height="8" rx="2" fill="#0369a1"/>
+<text x="677" y="946" fill="#0369a1" text-anchor="end" font-family="monospace">29.103</text>
+<rect x="252" y="936" width="35.07" height="8" rx="2" fill="#be3a50"/>
+<text x="774" y="946" fill="#be3a50" text-anchor="end" font-family="monospace">20.241</text>
 <rect x="252" y="947" width="333.00" height="8" rx="2" fill="#6b7280"/>
-<text x="880" y="946" fill="#6b7280" text-anchor="end" font-family="monospace">195.793</text>
+<text x="880" y="946" fill="#6b7280" text-anchor="end" font-family="monospace">192.170</text>
 <text x="904" y="946" >sed</text>
 <rect y="965" width="1040" height="49" fill="#f6f8fb"/>
 <text x="24" y="995" font-weight="700">sed</text>
 <text x="79" y="995" >log_delete</text>
-<rect x="252" y="974" width="157.68" height="8" rx="2" fill="#0369a1"/>
-<text x="677" y="995" fill="#0369a1" text-anchor="end" font-family="monospace">102.436</text>
-<rect x="252" y="985" width="32.73" height="8" rx="2" fill="#be3a50"/>
-<text x="774" y="995" fill="#be3a50" text-anchor="end" font-family="monospace">21.261</text>
+<rect x="252" y="974" width="48.90" height="8" rx="2" fill="#0369a1"/>
+<text x="677" y="995" fill="#0369a1" text-anchor="end" font-family="monospace">26.695</text>
+<rect x="252" y="985" width="39.84" height="8" rx="2" fill="#be3a50"/>
+<text x="774" y="995" fill="#be3a50" text-anchor="end" font-family="monospace">21.750</text>
 <rect x="252" y="996" width="333.00" height="8" rx="2" fill="#6b7280"/>
-<text x="880" y="995" fill="#6b7280" text-anchor="end" font-family="monospace">216.332</text>
+<text x="880" y="995" fill="#6b7280" text-anchor="end" font-family="monospace">181.803</text>
 <text x="904" y="995" >sed</text>
 <text x="24" y="1044" font-weight="700">sed</text>
 <text x="79" y="1044" >log_filter</text>
-<rect x="252" y="1023" width="259.69" height="8" rx="2" fill="#0369a1"/>
-<text x="677" y="1044" fill="#0369a1" text-anchor="end" font-family="monospace">73.979</text>
-<rect x="252" y="1034" width="40.00" height="8" rx="2" fill="#be3a50"/>
-<text x="774" y="1044" fill="#be3a50" text-anchor="end" font-family="monospace">11.395</text>
+<rect x="252" y="1023" width="61.01" height="8" rx="2" fill="#0369a1"/>
+<text x="677" y="1044" fill="#0369a1" text-anchor="end" font-family="monospace">18.233</text>
+<rect x="252" y="1034" width="44.73" height="8" rx="2" fill="#be3a50"/>
+<text x="774" y="1044" fill="#be3a50" text-anchor="end" font-family="monospace">13.366</text>
 <rect x="252" y="1045" width="333.00" height="8" rx="2" fill="#6b7280"/>
-<text x="880" y="1044" fill="#6b7280" text-anchor="end" font-family="monospace">94.862</text>
+<text x="880" y="1044" fill="#6b7280" text-anchor="end" font-family="monospace">99.511</text>
 <text x="904" y="1044" >sed</text>
 <rect y="1063" width="1040" height="49" fill="#f6f8fb"/>
 <text x="24" y="1093" font-weight="700">sed</text>
 <text x="79" y="1093" >log_ere_multi</text>
-<rect x="252" y="1072" width="86.09" height="8" rx="2" fill="#0369a1"/>
-<text x="677" y="1093" fill="#0369a1" text-anchor="end" font-family="monospace">157.295</text>
-<rect x="252" y="1083" width="43.24" height="8" rx="2" fill="#be3a50"/>
-<text x="774" y="1093" fill="#be3a50" text-anchor="end" font-family="monospace">79.001</text>
+<rect x="252" y="1072" width="57.48" height="8" rx="2" fill="#0369a1"/>
+<text x="677" y="1093" fill="#0369a1" text-anchor="end" font-family="monospace">100.663</text>
+<rect x="252" y="1083" width="46.74" height="8" rx="2" fill="#be3a50"/>
+<text x="774" y="1093" fill="#be3a50" text-anchor="end" font-family="monospace">81.854</text>
 <rect x="252" y="1094" width="333.00" height="8" rx="2" fill="#6b7280"/>
-<text x="880" y="1093" fill="#6b7280" text-anchor="end" font-family="monospace">608.400</text>
+<text x="880" y="1093" fill="#6b7280" text-anchor="end" font-family="monospace">583.143</text>
 <text x="904" y="1093" >sed</text>
 <text x="24" y="1142" font-weight="700">sort</text>
 <text x="79" y="1142" >lex_1t</text>
-<rect x="252" y="1121" width="333.00" height="8" rx="2" fill="#0369a1"/>
-<text x="677" y="1142" fill="#0369a1" text-anchor="end" font-family="monospace">215.302</text>
-<rect x="252" y="1132" width="110.20" height="8" rx="2" fill="#be3a50"/>
-<text x="774" y="1142" fill="#be3a50" text-anchor="end" font-family="monospace">71.249</text>
-<rect x="252" y="1143" width="286.04" height="8" rx="2" fill="#6b7280"/>
-<text x="880" y="1142" fill="#6b7280" text-anchor="end" font-family="monospace">184.941</text>
+<rect x="252" y="1121" width="288.52" height="8" rx="2" fill="#0369a1"/>
+<text x="677" y="1142" fill="#0369a1" text-anchor="end" font-family="monospace">172.915</text>
+<rect x="252" y="1132" width="117.32" height="8" rx="2" fill="#be3a50"/>
+<text x="774" y="1142" fill="#be3a50" text-anchor="end" font-family="monospace">70.313</text>
+<rect x="252" y="1143" width="333.00" height="8" rx="2" fill="#6b7280"/>
+<text x="880" y="1142" fill="#6b7280" text-anchor="end" font-family="monospace">199.575</text>
 <text x="904" y="1142" >sort</text>
 <rect y="1161" width="1040" height="49" fill="#f6f8fb"/>
 <text x="24" y="1191" font-weight="700">sort</text>
 <text x="79" y="1191" >numeric_1t</text>
-<rect x="252" y="1170" width="73.81" height="8" rx="2" fill="#0369a1"/>
-<text x="677" y="1191" fill="#0369a1" text-anchor="end" font-family="monospace">53.961</text>
-<rect x="252" y="1181" width="22.74" height="8" rx="2" fill="#be3a50"/>
-<text x="774" y="1191" fill="#be3a50" text-anchor="end" font-family="monospace">16.627</text>
+<rect x="252" y="1170" width="25.70" height="8" rx="2" fill="#0369a1"/>
+<text x="677" y="1191" fill="#0369a1" text-anchor="end" font-family="monospace">23.781</text>
+<rect x="252" y="1181" width="26.25" height="8" rx="2" fill="#be3a50"/>
+<text x="774" y="1191" fill="#be3a50" text-anchor="end" font-family="monospace">24.290</text>
 <rect x="252" y="1192" width="333.00" height="8" rx="2" fill="#6b7280"/>
-<text x="880" y="1191" fill="#6b7280" text-anchor="end" font-family="monospace">243.435</text>
+<text x="880" y="1191" fill="#6b7280" text-anchor="end" font-family="monospace">308.134</text>
 <text x="904" y="1191" >sort</text>
 <text x="24" y="1240" font-weight="700">sort</text>
 <text x="79" y="1240" >unique_1t</text>
-<rect x="252" y="1219" width="135.78" height="8" rx="2" fill="#0369a1"/>
-<text x="677" y="1240" fill="#0369a1" text-anchor="end" font-family="monospace">56.828</text>
-<rect x="252" y="1230" width="41.57" height="8" rx="2" fill="#be3a50"/>
-<text x="774" y="1240" fill="#be3a50" text-anchor="end" font-family="monospace">17.399</text>
+<rect x="252" y="1219" width="66.18" height="8" rx="2" fill="#0369a1"/>
+<text x="677" y="1240" fill="#0369a1" text-anchor="end" font-family="monospace">29.967</text>
+<rect x="252" y="1230" width="41.84" height="8" rx="2" fill="#be3a50"/>
+<text x="774" y="1240" fill="#be3a50" text-anchor="end" font-family="monospace">18.948</text>
 <rect x="252" y="1241" width="333.00" height="8" rx="2" fill="#6b7280"/>
-<text x="880" y="1240" fill="#6b7280" text-anchor="end" font-family="monospace">139.371</text>
+<text x="880" y="1240" fill="#6b7280" text-anchor="end" font-family="monospace">150.791</text>
 <text x="904" y="1240" >sort</text>
 <rect y="1259" width="1040" height="49" fill="#f6f8fb"/>
 <text x="24" y="1289" font-weight="700">sort</text>
 <text x="79" y="1289" >reverse_1t</text>
-<rect x="252" y="1268" width="119.68" height="8" rx="2" fill="#0369a1"/>
-<text x="677" y="1289" fill="#0369a1" text-anchor="end" font-family="monospace">60.474</text>
-<rect x="252" y="1279" width="35.09" height="8" rx="2" fill="#be3a50"/>
-<text x="774" y="1289" fill="#be3a50" text-anchor="end" font-family="monospace">17.731</text>
+<rect x="252" y="1268" width="60.11" height="8" rx="2" fill="#0369a1"/>
+<text x="677" y="1289" fill="#0369a1" text-anchor="end" font-family="monospace">27.923</text>
+<rect x="252" y="1279" width="34.36" height="8" rx="2" fill="#be3a50"/>
+<text x="774" y="1289" fill="#be3a50" text-anchor="end" font-family="monospace">15.962</text>
 <rect x="252" y="1290" width="333.00" height="8" rx="2" fill="#6b7280"/>
-<text x="880" y="1289" fill="#6b7280" text-anchor="end" font-family="monospace">168.262</text>
+<text x="880" y="1289" fill="#6b7280" text-anchor="end" font-family="monospace">154.696</text>
 <text x="904" y="1289" >sort</text>
 <text x="24" y="1338" font-weight="700">wc</text>
 <text x="79" y="1338" >log_lines</text>
-<rect x="252" y="1317" width="219.04" height="8" rx="2" fill="#0369a1"/>
-<text x="677" y="1338" fill="#0369a1" text-anchor="end" font-family="monospace">16.233</text>
-<rect x="252" y="1328" width="103.53" height="8" rx="2" fill="#be3a50"/>
-<text x="774" y="1338" fill="#be3a50" text-anchor="end" font-family="monospace">7.672</text>
+<rect x="252" y="1317" width="154.61" height="8" rx="2" fill="#0369a1"/>
+<text x="677" y="1338" fill="#0369a1" text-anchor="end" font-family="monospace">12.348</text>
+<rect x="252" y="1328" width="100.57" height="8" rx="2" fill="#be3a50"/>
+<text x="774" y="1338" fill="#be3a50" text-anchor="end" font-family="monospace">8.032</text>
 <rect x="252" y="1339" width="333.00" height="8" rx="2" fill="#6b7280"/>
-<text x="880" y="1338" fill="#6b7280" text-anchor="end" font-family="monospace">24.678</text>
+<text x="880" y="1338" fill="#6b7280" text-anchor="end" font-family="monospace">26.596</text>
 <text x="904" y="1338" >wc</text>
 <rect y="1357" width="1040" height="49" fill="#f6f8fb"/>
 <text x="24" y="1387" font-weight="700">wc</text>
 <text x="79" y="1387" >log_chars</text>
-<rect x="252" y="1366" width="62.26" height="8" rx="2" fill="#0369a1"/>
-<text x="677" y="1387" fill="#0369a1" text-anchor="end" font-family="monospace">2.365</text>
-<rect x="252" y="1377" width="70.17" height="8" rx="2" fill="#be3a50"/>
-<text x="774" y="1387" fill="#be3a50" text-anchor="end" font-family="monospace">2.666</text>
+<rect x="252" y="1366" width="151.67" height="8" rx="2" fill="#0369a1"/>
+<text x="677" y="1387" fill="#0369a1" text-anchor="end" font-family="monospace">2.760</text>
+<rect x="252" y="1377" width="170.49" height="8" rx="2" fill="#be3a50"/>
+<text x="774" y="1387" fill="#be3a50" text-anchor="end" font-family="monospace">3.102</text>
 <rect x="252" y="1388" width="333.00" height="8" rx="2" fill="#6b7280"/>
-<text x="880" y="1387" fill="#6b7280" text-anchor="end" font-family="monospace">12.652</text>
+<text x="880" y="1387" fill="#6b7280" text-anchor="end" font-family="monospace">6.059</text>
 <text x="904" y="1387" >wc</text>
 <text x="24" y="1436" font-weight="700">wc</text>
 <text x="79" y="1436" >tsv_words</text>
-<rect x="252" y="1415" width="80.82" height="8" rx="2" fill="#0369a1"/>
-<text x="677" y="1436" fill="#0369a1" text-anchor="end" font-family="monospace">8.375</text>
-<rect x="252" y="1426" width="43.22" height="8" rx="2" fill="#be3a50"/>
-<text x="774" y="1436" fill="#be3a50" text-anchor="end" font-family="monospace">4.479</text>
+<rect x="252" y="1415" width="75.74" height="8" rx="2" fill="#0369a1"/>
+<text x="677" y="1436" fill="#0369a1" text-anchor="end" font-family="monospace">8.392</text>
+<rect x="252" y="1426" width="62.29" height="8" rx="2" fill="#be3a50"/>
+<text x="774" y="1436" fill="#be3a50" text-anchor="end" font-family="monospace">6.902</text>
 <rect x="252" y="1437" width="333.00" height="8" rx="2" fill="#6b7280"/>
-<text x="880" y="1436" fill="#6b7280" text-anchor="end" font-family="monospace">34.507</text>
+<text x="880" y="1436" fill="#6b7280" text-anchor="end" font-family="monospace">36.897</text>
 <text x="904" y="1436" >wc</text>
 <text x="24" y="1486" >Raw samples, commands and median absolute deviations are in the JSON report.</text>
 </g></svg>
