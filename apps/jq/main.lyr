@@ -90,18 +90,18 @@ let pointer : str -> list step / alloc, fail oom, fail string, diverge :=
     | none      -> fail "expected a path: ${s}"
     | some rest -> segments true rest
 
-let member : str -> ref {r} json.json -> option (ref {r} json.json) / fail string :=
-  | _ json.null -> none
-  | k x -> match x with
-    | json.members _ -> json.member k x
-    | _              -> fail "expected an object"
+let check_object : ref json.json -> () / fail string :=
+  | json.null      -> ()
+  | json.members _ -> ()
+  | _              -> fail "expected an object"
 
 let lookup :
   ref (list step) -> ref {r} json.json -> option (ref {r} json.json) / fail string :=
   | nil x       -> some x
   | _ json.null -> none
   | (cons (field k, tail)) x -> (
-    match member (string.view k) x with
+    check_object x;
+    match json.member (string.view k) x with
       | none       -> none
       | some found -> lookup tail found
   )
@@ -229,7 +229,7 @@ let emit :
 
 let fields :
   bool -> bool -> ref (list string) -> ref json.json -> mut {r} builder.builder ->
-    () / alloc, fail oom, fail string, state r :=
+    () / alloc, fail oom, state r :=
   | _ _ nil _ _ -> ()
   | small first (cons (k, rest)) x b -> (
     match first with
@@ -242,7 +242,7 @@ let fields :
     match small with
       | true  -> builder.add ":"  b
       | false -> builder.add ": " b;
-    match member (string.view k) x with
+    match json.member (string.view k) x with
       | none   -> builder.add "null" b
       | some v -> match small with
         | true  -> json.add 0 0 v b
@@ -254,14 +254,15 @@ let projection :
   ref mode -> ref (list string) -> ref json.json -> mut builder.builder ->
     () / alloc, fail oom, io, state, fail string :=
   | (raw := _, compact := small) keys x page -> (
-    let room := arena 4294967295;
-    let b    := mut (builder.empty_in room);
-    builder.add "{" b;
-    fields small true keys x b;
+    // A later error flushes the page. Reject a bad input before writing the brace.
+    match keys with
+      | nil -> ()
+      | _   -> check_object x;
+    builder.add "{" page;
+    fields small true keys x page;
     match small with
-      | true  -> builder.add "}\n"   b
-      | false -> builder.add "\n}\n" b;
-    append (builder.view b) page
+      | true  -> append "}\n"   page
+      | false -> append "\n}\n" page
   )
 
 let unique : ref (list string) -> () / fail string :=
@@ -360,6 +361,14 @@ let solid : u32 -> bytes -> u32 / diverge :=
   )
   | at _ -> at
 
+let token : u32 -> bytes -> (u8, u32) / diverge :=
+  | at data -> match byte at data with
+    | c when 32 < c -> (c, at)
+    | _ -> (
+      let i := solid at data;
+      (byte i data, i)
+    )
+
 let closing : u32 -> bytes -> u32 / fail string, diverge :=
   | at data when at < slice.len data -> (
     match data[at] with
@@ -425,8 +434,8 @@ let scan_fields :
     match seen & tag with
       | 0 -> ()
       | _ -> fail "possible duplicate";
-    let colon := solid (stop + 1) data;
-    match byte colon data with
+    let (sep, colon) := token (stop + 1) data;
+    match sep with
       | 58 -> ()
       | _  -> fail "colon";
     let keep := match wanted & tag with
@@ -439,8 +448,8 @@ let scan_fields :
         ()
       )
       | false -> ();
-    let next := solid end data;
-    match byte next data with
+    let (delim, next) := token end data;
+    match delim with
       | 125 -> next + 1
       | 44  -> scan_fields wanted (seen | tag) (solid (next + 1) data) s (tail_of tail)
       | _   -> fail "object delimiter"
@@ -453,9 +462,9 @@ let record :
     match byte at data with
       | 123 -> ()
       | _   -> fail "object";
-    let from := solid (at + 1) data;
+    let (first, from) := token (at + 1) data;
     let fields : list (string, json.json) := mut nil;
-    let end := match byte from data with
+    let end := match first with
       | 125 -> from + 1
       | _   -> scan_fields wanted 0 from s fields;
     (json.members fields, end)
@@ -468,8 +477,8 @@ let records :
     let data := str.bytes s;
     let (x, end) := record wanted at s;
     tail := cons (x, nil);
-    let next := solid end data;
-    match byte next data with
+    let (delim, next) := token end data;
+    match delim with
       | 93 -> next + 1
       | 44 -> records wanted (solid (next + 1) data) s (tail_of tail)
       | _  -> fail "array delimiter"
