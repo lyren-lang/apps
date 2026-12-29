@@ -58,9 +58,23 @@ class HashTests(unittest.TestCase):
                     self.invoke("--sha256", "-", data=data), sha_line(data)
                 )
 
+    def test_sha256_distinct_words_across_blocks(self):
+        data = b"".join((i * 0x10203).to_bytes(4, "big") for i in range(64))
+        for n in (127, 128, 129, 191, 192, 193, 256):
+            with self.subTest(size=n):
+                self.assertEqual(
+                    self.invoke("--sha256", data=data[:n]), sha_line(data[:n])
+                )
+
     def test_blake3_vectors(self):
         vectors = {
             0: "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+            15: "163475fc98871015d19097d29536653bdeac6a9c3a18ad4b3a629cfaa1bbf32e",
+            16: "a6a492965517a830cb75fdb713465aa465f2f098233896fea44c1d98268bf9e3",
+            17: "8462aa7be93b09fda7b93cf9f9cddb703f6dd2cc0c8edd5f9eee092edf8abf0c",
+            31: "bda80c7fe2db38be6387b35c870bd7728d67b7b6cc5eb9b0e5c7dcb21ea754c2",
+            32: "e528e95798037df410543d9f31e396ecdd458d71b157d6014398bae32fb56c65",
+            33: "4f4e6c1dffd3a6c9959876d15aa96b5fb0da8632b995f6ca2e30503f2829fa29",
             63: "e9bc37a594daad83be9470df7f7b3798297c3d834ce80ba85d6e207627b7db7b",
             64: "4eed7141ea4a5cd4b788606bd23f46e212af9cacebacdc7d1f4c6dc7f2511b98",
             65: "de1e5fa0be70df6d2be8fffd0e99ceaa8eb6e8c93a63f2d8d1c30ecb6b263dee",
