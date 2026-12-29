@@ -69,6 +69,55 @@ class AwkTests(unittest.TestCase):
         self.check_output(b"\n", "$1>0 {n++} END{print n}", data=b"-2\n")
         self.check_output(b"0\n", r'{x+=$1} END{printf "%.0f\n",x}')
 
+    def test_literal_boundaries(self):
+        data = b"|a||d|\nshort\n||c|\x00z\n|b|x|last"
+        self.check_output(b"d\n\n\x00z\nlast\n", "-F|", "{print $4}", data=data)
+        self.check_output(b"last\n", "-F|", "END {print $4}", data=data)
+        self.check_output(b"\n" * 4, "-F|", "{print $4294967295}", data=data)
+        self.check_output(b"12\n", "-F3", "{n+=$1} END {print n}", data=b"1234")
+        self.check_output(b"7\n", "-F-", "{n+=$2} END {print n}", data=b"a-7-9")
+        self.check_output(b"\n", "-F\t", "{print $2}", data=b"a\t\t9")
+
+    def test_column_sum_with_short_rows_and_end(self):
+        data = b"a|12x|3\nshort\nc||9\nd|-1|2\ne|+2\nf| 3\nlast|4|77"
+        self.check_output(b"20\n", "-F|", "{s+=$2} END{print s}", data=data)
+        self.check_output(b"7\n", "-F|", "{s+=$2} END{print NR}", data=data)
+        self.check_output(b"77\n", "-F|", "{s+=$2} END{print $3}", data=data)
+        self.check_output(b"0\n", "-F|", "{s+=$4294967295} END{print s}", data=data)
+        self.check_output(b"\n", "-F|", "{s+=$2} END{print s}")
+        self.check_output(b"0\n", "-F|", "{s+=$2} END{print s}", data=b"a|\n")
+        for suffix in (b"9223372036854775808", b"9223372036854775807\nb|1"):
+            result = self.invoke("-F|", "{s+=$2} END{print s}", data=b"a|" + suffix)
+            self.assertEqual(result.returncode, 2)
+            self.assertEqual(result.stdout, b"")
+
+    def test_integer_prefixes(self):
+        self.check_output(
+            b"-7\n0\n0\n42\n",
+            "-F,",
+            r'{printf "%d\n",$2}',
+            data=b"a, \t-007x,9\nb,+,3\nc,--1\nd,\r+42.9",
+        )
+        self.check_output(
+            b"-9223372036854775808\n",
+            "{n+=$1} END {print n}",
+            data=b"-009223372036854775807x\n-1",
+        )
+
+    def test_range_errors(self):
+        for data in [
+            b"9223372036854775808",
+            b"-9223372036854775808",
+            b"9223372036854775810",
+            b"-9223372036854775807\n-2",
+            b"9223372036854775807\n1",
+        ]:
+            with self.subTest(data=data):
+                result = self.invoke("{n+=$1} END {print n}", data=data)
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(result.stdout, b"")
+                self.assertEqual(result.stderr, b"lawk: integer out of range\n")
+
     def test_invalid(self):
         for args in [
             (),

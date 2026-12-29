@@ -28,3 +28,10 @@ Fractions and exponents are outside this subset. Input magnitudes must fit
 in 63 bits. Addition checks signed 64-bit overflow. Input is buffered in a
 64 MiB arena including vector growth. Syntax, range, allocation and I/O errors
 return status 2. There is no BEGIN block, string expression or multi-file mode.
+
+Literal field lookup counts separators in one pass and returns a slice of
+the record. Whitespace splitting skips runs separately. Decimal conversion
+checks the prefix and final digit against the 63-bit magnitude limit before
+multiplication, without dividing for each digit. An unconditional sum over
+one column with a non-digit literal separator reads the field while locating
+the record boundary. END still sees the complete final record.

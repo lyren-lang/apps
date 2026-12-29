@@ -1,5 +1,4 @@
 let env.core.(
-  arith.(quot),
   array.(slice, vec),
   bool.(bool, false, true),
   effect.(attempt, diverge, fail, state),
@@ -10,6 +9,7 @@ let env.core.(
   result.(err, ok),
   text.(bytes, str, string),
 )
+
 let env.std.(
   fs,
   host.(
@@ -92,14 +92,17 @@ let name_end : bytes -> u32 -> u32 / diverge :=
     | _  -> i
 
 let digits : bytes -> u32 -> i64 -> (i64, u32) / fail problem, diverge :=
-  | b i value -> match at b i with
-    | c when 48 ≤ c ∧ c ≤ 57 -> (
-      let digit := i64 c - 48;
-      match value > quot (9223372036854775807 - digit) 10 with
-        | true  -> fail overflow
-        | false -> digits b (i + 1) (value * 10 + digit)
-    )
-    | _                      -> (value, i)
+  | b i value when i < slice.len b -> (
+    match b[i] with
+      | c when 48 ≤ c ∧ c ≤ 57 -> (
+        match value with
+          | _ when value > 922337203685477580 -> fail overflow
+          | 922337203685477580 when c > 55    -> fail overflow
+          | _ -> digits b (i + 1) (value * 10 + (i64 c - 48))
+      )
+      | _                      -> (value, i)
+  )
+  | _ i value -> (value, i)
 
 let number : bytes -> u32 -> (i64, u32) / fail problem, diverge :=
   | b i -> (
@@ -253,39 +256,56 @@ let actions : bytes -> u32 -> list condition -> program / fail problem, diverge 
       )
   )
 
-let field_end : bytes -> u32 -> u8 -> u32 / diverge :=
-  | b i sep when i < slice.len b -> (
+let literal_field : bytes -> u32 -> u8 -> u32 -> u32 -> bytes / diverge :=
+  | b i sep n start when i < slice.len b   -> (
     match b[i] with
-      | c when c = sep  -> i
-      | 9 when sep = 32 -> i
-      | _               -> field_end b (i + 1) sep
+      | c when c = sep -> (
+        match n with
+          | 1 when start ≤ i ∧ i ≤ slice.len b -> b[start..i]
+          | _ -> literal_field b (i + 1) sep (n - 1) (i + 1)
+      )
+      | _              -> literal_field b (i + 1) sep n start
   )
-  | _ i _ -> i
+  | b _ _ 1 start when start ≤ slice.len b -> b[start..slice.len b]
+  | _ _ _ _ _ -> str.bytes ""
+
+let word_end : bytes -> u32 -> u32 :=
+  | b i when i < slice.len b -> (
+    match b[i] with
+      | 32 -> i
+      | 9  -> i
+      | _  -> word_end b (i + 1)
+  )
+  | _ i -> i
 
 let field : bytes -> u32 -> u8 -> u32 -> bytes / diverge :=
   | b _ _ 0 -> b
-  | b i sep n when i < slice.len b -> (
-    let j := match sep with
-      | 32 -> spaces b i
-      | _  -> i;
-    let k := field_end b j sep;
+  | b i 32 n when i < slice.len b -> (
+    let j := spaces b i;
+    let k := word_end b j;
     match n with
       | 1 when j ≤ k ∧ k ≤ slice.len b -> b[j..k]
-      | _ when k < slice.len b         -> field b (k + 1) sep (n - 1)
+      | _ when k < slice.len b         -> field b (k + 1) 32 (n - 1)
       | _                              -> str.bytes ""
   )
-  | _ _ _ _ -> str.bytes ""
+  | _ _ 32 _  -> str.bytes ""
+  | b i sep n -> literal_field b i sep n i
 
 let integer : bytes -> i64 / fail problem, diverge :=
   | b -> (
     let i := spaces b 0;
-    let (n, _) := match at b i with
-      | 45 -> digits b (i + 1) 0
-      | 43 -> digits b (i + 1) 0
-      | _  -> digits b i 0;
     match at b i with
-      | 45 -> 0 - n
-      | _  -> n
+      | 45 -> (
+        let (n, _) := digits b (i + 1) 0;
+        0 - n
+      )
+      | c  -> (
+        let start := match c with
+          | 43 -> i + 1
+          | _  -> i;
+        let (n, _) := digits b start 0;
+        n
+      )
   )
 
 let value : ref operand -> bytes -> u8 -> u32 -> i64 -> i64 / fail problem, diverge :=
@@ -332,16 +352,19 @@ let display :
       | err _ -> fail output_error
   )
 
+let plus : i64 -> i64 -> i64 / fail problem :=
+  | sum n -> match n with
+    | _ when 0 < n ∧ sum > 9223372036854775807 - n  -> fail overflow
+    | _ when n < 0 ∧ sum < -9223372036854775808 - n -> fail overflow
+    | _                                             -> sum + n
+
 let execute :
   ref action -> bytes -> u8 -> u32 -> i64 -> bool ->
     (i64, bool) / io, fail problem, diverge :=
   | skip _ _ _ sum set -> (sum, set)
   | (add x) line sep nr sum _ -> (
     let n := value x line sep nr sum;
-    match n with
-      | _ when 0 < n ∧ sum > 9223372036854775807 - n  -> fail overflow
-      | _ when n < 0 ∧ sum < -9223372036854775808 - n -> fail overflow
-      | _                                             -> (sum + n, true)
+    (plus sum n, true)
   )
   | (show (x, newline, numeric)) line sep nr sum set -> (
     let _ := display x numeric line sep nr sum set;
@@ -384,6 +407,52 @@ let rows :
       | _                                     -> fail overflow
   )
 
+let seek : bytes -> u32 -> u8 -> u32 -> u32 / diverge :=
+  | _ i _ 1 -> i
+  | b i sep n when i < slice.len b -> (
+    match b[i] with
+      | 10             -> i
+      | c when c = sep -> seek b (i + 1) sep (n - 1)
+      | _              -> seek b (i + 1) sep n
+  )
+  | _ i _ _ -> i
+
+let column_number : bytes -> u32 -> u8 -> (i64, u32) / fail problem, diverge :=
+  | b i sep when i < slice.len b -> (
+    match b[i] with
+      | 10 -> (0, i)
+      | c when 48 ≤ c ∧ c ≤ 57 -> digits b i 0
+      | _ -> (
+        let j := line_end b i;
+        match j with
+          | _ when i ≤ j ∧ j ≤ slice.len b -> (integer (field b[i..j] 0 sep 1), j)
+          | _                              -> fail overflow
+      )
+  )
+  | _ i _ -> (0, i)
+
+// A literal separator outside the digit range ends a positive integer.
+// Keep the last record intact because END may name any field.
+let reduce :
+  ref program -> bytes -> u8 -> u32 -> u32 -> u32 -> i64 -> u32 ->
+    () / io, fail problem, diverge :=
+  | p b sep target i nr sum last when i < slice.len b -> (
+    let start := seek b i sep target;
+    let (x, stop) := column_number b start sep;
+    let j := line_end b stop;
+    reduce p b sep target (j + 1) (nr + 1) (plus sum x) i
+  )
+  | p b sep _ i nr sum last -> rows p b sep i nr sum (0 < nr) last
+
+let records : ref program -> bytes -> u8 -> () / io, fail problem, diverge :=
+  | p b sep -> match p.tests with
+    | nil when ¬(sep = 32) ∧ (sep < 48 ∨ 57 < sep) -> (
+      match p.body with
+        | add (column k) when 0 < k -> reduce p b sep k 0 0 0 0
+        | _                         -> rows p b sep 0 0 0 false 0
+    )
+    | _                                            -> rows p b sep 0 0 0 false 0
+
 let stop : string -> exit / io :=
   | message -> (
     let _ := print_error "lawk: ${message}\n";
@@ -408,7 +477,7 @@ let input :
         match loaded with
           | err cause -> stop (reason cause)
           | ok _ -> (
-            let _ := rows p (vec.view data) sep 0 0 0 false 0;
+            let _ := records p (vec.view data) sep;
             success
           )
       )
