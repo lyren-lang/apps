@@ -1,35 +1,76 @@
 let env.core.(
-  array.(vec, slice),
+  array.(slice, vec),
   bool.(bool, decide_bool, false, true),
   effect.(attempt, diverge, fail, state),
   failure.(bounds, oom),
-  mem.(alloc, arena, mut, ref),
+  mem.(alloc, arena, mut, provider, ref),
   num.(f64, i64, u8, u32, u64),
   option.(none, option, some),
   result.(err, ok),
+  simd.(simd),
   text.(bytes, str, string),
 )
 
 let env.std.(
-  encoding.json, fs, host, list,
-  list.(cons, list, nil),
-  num.f64, num.u32, text, text.builder, vec,
+  cpu,
+  cpu.(avx2, has),
+  encoding.hex, fs, host, num.f64,
+  num.f64.(infinite, nan),
+  num.i64, num.u32, text, text.builder, vec,
 )
 
 let usage :
   string :=
   "Usage: ljq [-r] [-c] FILTER [FILE ...]\nFilters: .path, .[], select(.path >= NUMBER), {key, ...}, pipes"
 
+let cmp_op := (
+  | op_eq
+  | op_ne
+  | op_ge
+  | op_le
+  | op_gt
+  | op_lt
+)
+
+let limit_val := (
+  | lim_int   i64
+  | lim_float f64
+)
+
 let step := (
   | field string
   | index u32
 )
 
+let proj_key := (
+  name   : string,
+  slot_k : u32,
+  tag    : u64,
+  prefix : string
+)
+
 let stage := (
-  | path    (list step)
-  | each    (list step)
-  | select  (list step, string, json.json)
-  | project (list string)
+  | st_path    (u32, u32)
+  | st_each    (u32, u32)
+  | st_select  (u32, u32, cmp_op, limit_val)
+  | st_project (u32, u32)
+)
+
+// Fast-path compiled stages for simple single-field pipelines.
+let fast_stage := (
+  | f_path   (string, u32, u64)
+  | f_select (string, u32, u64, cmp_op, limit_val)
+  | f_proj   (u32, u32)
+)
+
+let plan := (
+  steps   : vec step,
+  stages  : vec stage,
+  pkeys   : vec proj_key,
+  fstages : vec fast_stage,
+  is_each : bool,
+  is_fast : bool,
+  wanted  : u64
 )
 
 let mode := (
@@ -37,10 +78,669 @@ let mode := (
   compact : bool
 )
 
-let read_json : str -> json.json / alloc, fail oom, fail string :=
-  | s -> match with (attempt json.problem) (json.parse s) with
-    | ok x        -> x
-    | err problem -> fail "invalid JSON: ${json.message problem}"
+// Flat arena-backed JSON DOM for general fallback (zero recursive sum types).
+let jnode := (
+  | jnull
+  | jbool  bool
+  | jint   i64
+  | jfloat f64
+  | jstr   string
+  | jarr   (u32, u32)
+  | jobj   (u32, u32)
+)
+
+let jpair := (
+  key : string,
+  val : u32
+)
+
+let jdoc := (
+  nodes : vec jnode,
+  elems : vec u32,
+  pairs : vec jpair
+)
+
+// --- Low-level byte & SIMD helpers ---
+
+let fail_s : string -> a / fail string :=
+  | msg -> fail msg
+
+let byte : u32 -> bytes -> u8 :=
+  | at data when at < slice.len data -> data[at]
+  | _ _ -> 0
+
+let bytes_eq_at : bytes -> bytes -> u32 -> bool :=
+  | a b i when i < slice.len a ∧ i < slice.len b -> (
+    match decide_bool (a[i] = b[i]) with
+      | true  -> bytes_eq_at a b (i + 1)
+      | false -> false
+  )
+  | _ _ _ -> true
+
+let bytes_eq : bytes -> bytes -> bool :=
+  | a b when slice.len a = slice.len b -> bytes_eq_at a b 0
+  | _ _ -> false
+
+let ascii_tail : bytes -> u32 -> bool :=
+  | b i when i < slice.len b -> (
+    match b[i] < 128 with
+      | true  -> ascii_tail b (i + 1)
+      | false -> false
+  )
+  | _ _ -> true
+
+let ascii16 : bytes -> simd u8 16 -> bool / diverge :=
+  | b hi when 32 ≤ slice.len b -> (
+    let m := simd.max (simd.load b[0..16]) (simd.load b[16..32]);
+    match simd.all (simd.lt_u m hi) with
+      | true  -> ascii16 b[32..slice.len b] hi
+      | false -> false
+  )
+  | b hi when 16 ≤ slice.len b -> (
+    match simd.all (simd.lt_u (simd.load b[0..16]) hi) with
+      | true  -> ascii_tail b[16..slice.len b] 0
+      | false -> false
+  )
+  | b _ -> ascii_tail b 0
+
+let ascii32 : has avx2 -> bytes -> simd u8 32 -> bool / diverge :=
+  | pf b hi when 64 ≤ slice.len b -> (
+    let m := simd.max (simd.load b[0..32]) (simd.load b[32..64]);
+    match simd.all (simd.lt_u m hi) with
+      | true  -> ascii32 pf b[64..slice.len b] hi
+      | false -> false
+  )
+  | pf b hi when 32 ≤ slice.len b -> (
+    match simd.all (simd.lt_u (simd.load b[0..32]) hi) with
+      | true  -> ascii16 b[32..slice.len b] (simd.splat 16 (u8 128))
+      | false -> false
+  )
+  | _ b _ -> ascii16 b (simd.splat 16 (u8 128))
+
+let valid_utf8 : bytes -> bool / diverge :=
+  | b -> (
+    let pure_ascii := match cpu.find avx2 with
+      | some pf -> ascii32 pf b (simd.splat 32 (u8 128))
+      | none    -> ascii16 b (simd.splat 16 (u8 128));
+    match pure_ascii with
+      | true  -> true
+      | false -> match str.from_utf8 b with
+        | ok _  -> true
+        | err _ -> false
+  )
+
+let put_bytes : bytes -> mut (vec u8) -> () / alloc, fail oom, state :=
+  | data dst -> match vec.append data dst with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let put_byte : u8 -> mut (vec u8) -> () / alloc, fail oom, state :=
+  | b dst -> match vec.push b dst with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let flush : mut (vec u8) -> () / io, state, fail string :=
+  | page when vec.len page = 0 -> ()
+  | page -> (
+    let answer := host.write_output (vec.view page);
+    vec.truncate 0 page;
+    match answer with
+      | ok _      -> ()
+      | err cause -> fail (host.reason cause)
+  )
+
+let drain : mut (vec u8) -> () / io, state, fail string :=
+  | page when vec.len page < 262144 -> ()
+  | page -> flush page
+
+let append_out :
+  bytes -> mut (vec u8) -> () / io, alloc, state, fail oom, fail string :=
+  | data page -> (
+    put_bytes data page;
+    drain page
+  )
+
+// --- Slot hashing for fast object lookup ---
+
+let slot : u32 -> u32 -> bytes -> u32 :=
+  | from stop data when from < stop ∧ stop ≤ slice.len data -> (
+    let size := stop - from;
+    let ends := u32 data[from] + u32 data[stop - 1] * 3;
+    let sum  := size * 5 + ends + u32 data[from + (size >> 1)] * 7;
+    sum & 63
+  )
+  | _ _ _ -> 1
+
+let slot_of_str : str -> u32 :=
+  | k -> slot 0 (str.len k) (str.bytes k)
+
+// --- Flat JSON DOM parser & serializer (fallback path) ---
+
+let solid : u32 -> bytes -> u32 / diverge :=
+  | at data when at < slice.len data ∧ data[at] ≤ 32 -> (
+    match data[at] with
+      | c when (c = 32) ∨ (c = 9) ∨ (c = 10) ∨ (c = 13) -> solid (at + 1) data
+      | _                                               -> at
+  )
+  | at _ -> at
+
+let is_finite : f64 -> bool :=
+  | x -> match f64.class_of x with
+    | nan      -> false
+    | infinite -> false
+    | _        -> true
+
+let hex_nibble : u8 -> u32 / fail string :=
+  | c when 48 ≤ c ∧ c ≤ 57  -> u32 c - 48
+  | c when 65 ≤ c ∧ c ≤ 70  -> u32 c - 55
+  | c when 97 ≤ c ∧ c ≤ 102 -> u32 c - 87
+  | _                       -> fail_s "invalid JSON: bad unicode escape"
+
+let hex4 : u32 -> bytes -> u32 / fail string :=
+  | at data when at < slice.len data ∧ 3 < slice.len data - at -> (
+    let a := hex_nibble data[at];
+    let b := hex_nibble data[at + 1];
+    let c := hex_nibble data[at + 2];
+    let d := hex_nibble data[at + 3];
+    (a << 12) | (b << 8) | (c << 4) | d
+  )
+  | _ _ -> fail_s "invalid JSON: short unicode escape"
+
+let put_u8_masked : u32 -> mut (vec u8) -> () / alloc, fail oom, state :=
+  | v dst -> (
+    let b := v & 255;
+    match b with
+      | _ when b < 256 -> put_byte (u8 b) dst
+      | _              -> ()
+  )
+
+let push_utf8 : u32 -> mut (vec u8) -> () / alloc, fail oom, state :=
+  | cp dst -> match cp with
+    | _ when cp < 128   -> put_u8_masked cp dst
+    | _ when cp < 2048  -> (
+      put_u8_masked (192 | ((cp >> 6) & 31)) dst;
+      put_u8_masked (128 | (cp & 63)) dst
+    )
+    | _ when cp < 65536 -> (
+      put_u8_masked (224 | ((cp >> 12) & 15)) dst;
+      put_u8_masked (128 | ((cp >> 6)  & 63)) dst;
+      put_u8_masked (128 | (cp & 63)) dst
+    )
+    | _ -> (
+      put_u8_masked (240 | ((cp >> 18) & 7))  dst;
+      put_u8_masked (128 | ((cp >> 12) & 63)) dst;
+      put_u8_masked (128 | ((cp >> 6)  & 63)) dst;
+      put_u8_masked (128 | (cp & 63)) dst
+    )
+
+let plain_str_end : u32 -> bytes -> u32 / fail string, diverge :=
+  | at data when at < slice.len data -> (
+    match data[at] with
+      | 34            -> at
+      | 92            -> at
+      | c when c < 32 -> fail_s "invalid JSON: control byte in string"
+      | _             -> plain_str_end (at + 1) data
+  )
+  | _ _ -> fail_s "invalid JSON: unterminated string"
+
+let unescape_loop :
+  u32 -> bytes -> mut (vec u8) -> u32 / alloc, fail oom, fail string, state, diverge :=
+  | at data out when at < slice.len data -> (
+    match data[at] with
+      | 34            -> at + 1
+      | c when c < 32 -> fail_s "invalid JSON: control byte in string"
+      | 92 -> (
+        match byte (at + 1) data with
+          | 34  -> (
+            put_byte 34 out;
+            unescape_loop (at + 2) data out
+          )
+          | 92  -> (
+            put_byte 92 out;
+            unescape_loop (at + 2) data out
+          )
+          | 47  -> (
+            put_byte 47 out;
+            unescape_loop (at + 2) data out
+          )
+          | 98  -> (
+            put_byte 8 out;
+            unescape_loop (at + 2) data out
+          )
+          | 102 -> (
+            put_byte 12 out;
+            unescape_loop (at + 2) data out
+          )
+          | 110 -> (
+            put_byte 10 out;
+            unescape_loop (at + 2) data out
+          )
+          | 114 -> (
+            put_byte 13 out;
+            unescape_loop (at + 2) data out
+          )
+          | 116 -> (
+            put_byte 9 out;
+            unescape_loop (at + 2) data out
+          )
+          | 117 -> (
+            let u := hex4 (at + 2) data;
+            match u with
+              | _ when 0xd800 ≤ u ∧ u ≤ 0xdbff -> (
+                match decide_bool (
+                  byte (at + 6) data = 92
+                ) ∧ decide_bool (byte (at + 7) data = 117) with
+                  | false -> fail_s "invalid JSON: lone high surrogate"
+                  | true  -> (
+                    let v := hex4 (at + 8) data;
+                    match 0xdc00 ≤ v ∧ v ≤ 0xdfff with
+                      | false -> fail_s "invalid JSON: bad low surrogate"
+                      | true  -> (
+                        let cp := 0x10000 + ((u - 0xd800) << 10) + (v - 0xdc00);
+                        push_utf8 cp out;
+                        unescape_loop (at + 12) data out
+                      )
+                  )
+              )
+              | _ when 0xdc00 ≤ u ∧ u ≤ 0xdfff ->
+                fail_s "invalid JSON: lone low surrogate"
+              | _ -> (
+                push_utf8 u out;
+                unescape_loop (at + 6) data out
+              )
+          )
+          | _   -> fail_s "invalid JSON: bad escape"
+      )
+      | c  -> (
+        put_byte c out;
+        unescape_loop (at + 1) data out
+      )
+  )
+  | _ _ _ -> fail_s "invalid JSON: unterminated string"
+
+let parse_string :
+  provider -> u32 -> bytes ->
+    (string, u32) / alloc, fail oom, fail string, state, diverge :=
+  | room at data -> (
+    let stop := plain_str_end (at + 1) data;
+    match byte stop data with
+      | 34 when at + 1 ≤ stop ∧ stop ≤ slice.len data -> (
+        match str.from_utf8 data[at + 1..stop] with
+          | ok s  -> ("${s}", stop + 1)
+          | err _ -> fail_s "invalid JSON: bad UTF-8"
+      )
+      | 92 when at + 1 ≤ stop ∧ stop ≤ slice.len data -> (
+        let out := mut (vec.empty_in room ());
+        put_bytes data[at + 1..stop] out;
+        let end := unescape_loop stop data out;
+        match str.from_utf8 (vec.view out) with
+          | ok s  -> ("${s}", end)
+          | err _ -> fail_s "invalid JSON: bad UTF-8"
+      )
+      | _ -> fail_s "invalid JSON: unterminated string"
+  )
+
+let skip_digits : u32 -> bytes -> u32 / diverge :=
+  | at data when at < slice.len data ∧ data[at] - 48 < 10 -> skip_digits (at + 1) data
+  | at _ -> at
+
+let parse_number :
+  u32 -> bytes -> (jnode, u32) / alloc, fail oom, fail string, diverge :=
+  | at data -> (
+    let after_sign := match byte at data with
+      | 45 -> at + 1
+      | _  -> at;
+    let after_int := match byte after_sign data with
+      | 48 -> (
+        match byte (after_sign + 1) data - 48 < 10 with
+          | true  -> fail_s "invalid JSON: leading zero"
+          | false -> after_sign + 1
+      )
+      | c when c - 49 < 9 -> skip_digits (after_sign + 1) data
+      | _                 -> fail_s "invalid JSON: bad number";
+    let (after_frac, is_flt1) := match byte after_int data with
+      | 46 -> (
+        let d := skip_digits (after_int + 1) data;
+        match decide_bool (d = after_int + 1) with
+          | true  -> fail_s "invalid JSON: trailing dot"
+          | false -> (d, true)
+      )
+      | _  -> (after_int, false);
+    let (end, is_flt) := match byte after_frac data with
+      | c when (c = 101) ∨ (c = 69) -> (
+        let es := match byte (after_frac + 1) data with
+          | s when (s = 43) ∨ (s = 45) -> after_frac + 2
+          | _                          -> after_frac + 1;
+        let d := skip_digits es data;
+        match decide_bool (d = es) with
+          | true  -> fail_s "invalid JSON: bad exponent"
+          | false -> (d, true)
+      )
+      | _                           -> (after_frac, is_flt1);
+    match end with
+      | _ when at ≤ end ∧ end ≤ slice.len data -> (
+        match str.from_utf8 data[at..end] with
+          | err _  -> fail_s "invalid JSON: bad number text"
+          | ok raw -> match is_flt with
+            | false -> (
+              match i64.parse raw with
+                | ok n  -> (jint n, end)
+                | err _ -> match f64.parse raw with
+                  | ok x when is_finite x -> (jfloat x, end)
+                  | _                     -> fail_s "invalid JSON: number overflow"
+            )
+            | true  -> match f64.parse raw with
+              | ok x when is_finite x -> (jfloat x, end)
+              | _                     -> fail_s "invalid JSON: number overflow"
+      )
+      | _                                      -> fail_s "invalid JSON: number bounds"
+  )
+
+let push_node : jnode -> mut jdoc -> u32 / alloc, fail oom, state :=
+  | node doc -> (
+    let idx := vec.len doc.nodes;
+    match vec.push node doc.nodes with
+      | ok _  -> idx
+      | err _ -> fail (oom ())
+  )
+
+let has_pair_key : str -> slice jpair -> u32 -> bool :=
+  | key pairs i when i < slice.len pairs -> (
+    match text.equal key (string.view pairs[i].key) with
+      | true  -> true
+      | false -> has_pair_key key pairs (i + 1)
+  )
+  | _ _ _ -> false
+
+let append_elems : slice u32 -> u32 -> mut (vec u32) -> () / alloc, fail oom, state :=
+  | src i dst when i < slice.len src -> (
+    match vec.push src[i] dst with
+      | err _ -> fail (oom ())
+      | ok _  -> append_elems src (i + 1) dst
+  )
+  | _ _ _ -> ()
+
+let append_pairs :
+  slice jpair -> u32 -> mut (vec jpair) -> () / alloc, fail oom, state :=
+  | src i dst when i < slice.len src -> (
+    let pair := jpair (key := "${src[i].key}", val := src[i].val);
+    match vec.push pair dst with
+      | err _ -> fail (oom ())
+      | ok _  -> append_pairs src (i + 1) dst
+  )
+  | _ _ _ -> ()
+
+let match_true : u32 -> bytes -> u32 / fail string :=
+  | at data
+    when at < slice.len data
+      ∧ 3 < slice.len data - at
+      ∧ (data[at + 1] = 114)
+      ∧ (data[at + 2] = 117)
+      ∧ (data[at + 3] = 101) -> at + 4
+  | _ _ -> fail_s "invalid JSON: bad literal"
+
+let match_false : u32 -> bytes -> u32 / fail string :=
+  | at data
+    when at < slice.len data
+      ∧ 4 < slice.len data - at
+      ∧ (data[at + 1] = 97)
+      ∧ (data[at + 2] = 108)
+      ∧ (data[at + 3] = 115)
+      ∧ (data[at + 4] = 101) -> at + 5
+  | _ _ -> fail_s "invalid JSON: bad literal"
+
+let match_null : u32 -> bytes -> u32 / fail string :=
+  | at data
+    when at < slice.len data
+      ∧ 3 < slice.len data - at
+      ∧ (data[at + 1] = 117)
+      ∧ (data[at + 2] = 108)
+      ∧ (data[at + 3] = 108) -> at + 4
+  | _ _ -> fail_s "invalid JSON: bad literal"
+
+let parse_array_items :
+  provider -> u32 -> u32 -> bytes -> mut (vec u32) -> mut jdoc ->
+    u32 / alloc, fail oom, fail string, state, diverge :=
+  | room depth at data items doc -> (
+    let (v, after) := parse_val room depth at data doc;
+    match vec.push v items with
+      | err _ -> fail (oom ())
+      | ok _  -> ();
+    let next := solid after data;
+    match byte next data with
+      | 44 -> parse_array_items room depth (solid (next + 1) data) data items doc
+      | 93 -> next + 1
+      | _  -> fail_s "invalid JSON: expected , or ]"
+  )
+
+let parse_obj_pairs :
+  provider -> u32 -> u32 -> bytes -> mut (vec jpair) -> mut jdoc ->
+    u32 / alloc, fail oom, fail string, state, diverge :=
+  | room depth at data members doc -> (
+    match byte at data with
+      | 34 -> (
+        let (k, after_k) := parse_string room at data;
+        match has_pair_key (string.view k) (vec.view members) 0 with
+          | true  -> fail_s "invalid JSON: duplicate key"
+          | false -> ();
+        let colon := solid after_k data;
+        match byte colon data with
+          | 58 -> (
+            let (v, after_v) := parse_val room depth (solid (colon + 1) data) data doc;
+            match vec.push (jpair (key := k, val := v)) members with
+              | err _ -> fail (oom ())
+              | ok _  -> ();
+            let next := solid after_v data;
+            match byte next data with
+              | 44  ->
+                parse_obj_pairs room depth (solid (next + 1) data) data members doc
+              | 125 -> next + 1
+              | _   -> fail_s "invalid JSON: expected , or }"
+          )
+          | _  -> fail_s "invalid JSON: expected :"
+      )
+      | _  -> fail_s "invalid JSON: expected key string"
+  )
+
+let parse_val :
+  provider -> u32 -> u32 -> bytes -> mut jdoc ->
+    (u32, u32) / alloc, fail oom, fail string, state, diverge :=
+  | _ 0 _ _ _ -> fail_s "invalid JSON: too deeply nested"
+  | room depth at data doc -> match byte at data with
+    | 110 -> (push_node jnull doc, match_null at data)
+    | 116 -> (push_node (jbool true)  doc, match_true  at data)
+    | 102 -> (push_node (jbool false) doc, match_false at data)
+    | 34  -> (
+      let (s, end) := parse_string room at data;
+      (push_node (jstr s) doc, end)
+    )
+    | 91  -> (
+      let first := solid (at + 1) data;
+      match byte first data with
+        | 93 -> (push_node (jarr (0, 0)) doc, first + 1)
+        | _  -> (
+          let items := mut (vec.empty_in room ());
+          let end   := parse_array_items room (depth - 1) first data items doc;
+          let start := vec.len doc.elems;
+          let count := vec.len items;
+          append_elems (vec.view items) 0 doc.elems;
+          (push_node (jarr (start, count)) doc, end)
+        )
+    )
+    | 123 -> (
+      let first := solid (at + 1) data;
+      match byte first data with
+        | 125 -> (push_node (jobj (0, 0)) doc, first + 1)
+        | _   -> (
+          let members := mut (vec.empty_in room ());
+          let end     := parse_obj_pairs room (depth - 1) first data members doc;
+          let start   := vec.len doc.pairs;
+          let count   := vec.len members;
+          append_pairs (vec.view members) 0 doc.pairs;
+          (push_node (jobj (start, count)) doc, end)
+        )
+    )
+    | _   -> (
+      let (node, end) := parse_number at data;
+      (push_node node doc, end)
+    )
+
+let parse_doc :
+  provider -> bytes -> mut jdoc -> u32 / alloc, fail oom, fail string, state, diverge :=
+  | room data doc -> (
+    let start := solid 0 data;
+    let (root, end) := parse_val room 128 start data doc;
+    let tail := solid end data;
+    match decide_bool (tail = slice.len data) with
+      | true  -> root
+      | false -> fail_s "invalid JSON: trailing data"
+  )
+
+// --- JSON DOM serialization into vec u8 ---
+
+let put_spaces : u32 -> mut (vec u8) -> () / alloc, fail oom, state :=
+  | 0 _   -> ()
+  | n out -> (
+    put_byte 32 out;
+    put_spaces (n - 1) out
+  )
+
+let put_quoted_bytes : bytes -> u32 -> mut (vec u8) -> () / alloc, fail oom, state :=
+  | b i out when i < slice.len b -> (
+    match b[i] with
+      | 34 -> put_bytes (str.bytes "\\\"") out
+      | 92 -> put_bytes (str.bytes "\\\\") out
+      | 8  -> put_bytes (str.bytes "\\b")  out
+      | 12 -> put_bytes (str.bytes "\\f")  out
+      | 10 -> put_bytes (str.bytes "\\n")  out
+      | 13 -> put_bytes (str.bytes "\\r")  out
+      | 9  -> put_bytes (str.bytes "\\t")  out
+      | c when c < 32 -> (
+        put_bytes (
+          str.bytes (
+            match 15 < c with
+              | true  -> "\\u001"
+              | false -> "\\u000"
+          )
+        ) out;
+        put_bytes (str.bytes (hex.digit hex.lower c)) out
+      )
+      | c -> put_byte c out;
+    put_quoted_bytes b (i + 1) out
+  )
+  | _ _ _ -> ()
+
+let put_quoted : str -> mut (vec u8) -> () / alloc, fail oom, state :=
+  | s out -> (
+    put_byte 34 out;
+    put_quoted_bytes (str.bytes s) 0 out;
+    put_byte 34 out
+  )
+
+let put_i64 : i64 -> mut (vec u8) -> () / alloc, fail oom, state :=
+  | n out -> (
+    let s := "${n}";
+    put_bytes (str.bytes (string.view s)) out
+  )
+
+let put_f64 : f64 -> mut (vec u8) -> () / alloc, fail oom, state, diverge :=
+  | x out -> match is_finite x with
+    | false -> put_bytes (str.bytes "null") out
+    | true  -> (
+      let shown := f64.shown x;
+      let data  := str.bytes (string.view shown);
+      put_bytes data out;
+      match skip_digits 1 data < slice.len data with
+        | true  -> ()
+        | false -> put_bytes (str.bytes ".0") out
+    )
+
+let emit_arr_elems :
+  u32 -> u32 -> ref jdoc -> u32 -> u32 -> mut (vec u8) ->
+    () / alloc, fail oom, state, diverge :=
+  | _ _ _ _ 0 _ -> ()
+  | step indent doc idx left out when idx < vec.len doc.elems -> (
+    let _ := match step with
+      | 0 -> ()
+      | _ -> (
+        put_byte   10     out;
+        put_spaces indent out
+      );
+    emit_node step indent doc doc.elems[idx] out;
+    let _ := match 1 < left with
+      | true  -> put_byte 44 out
+      | false -> ();
+    emit_arr_elems step indent doc (idx + 1) (left - 1) out
+  )
+  | _ _ _ _ _ _ -> ()
+
+let emit_obj_pairs :
+  u32 -> u32 -> ref jdoc -> u32 -> u32 -> mut (vec u8) ->
+    () / alloc, fail oom, state, diverge :=
+  | _ _ _ _ 0 _ -> ()
+  | step indent doc idx left out when idx < vec.len doc.pairs -> (
+    let _ := match step with
+      | 0 -> ()
+      | _ -> (
+        put_byte   10     out;
+        put_spaces indent out
+      );
+    let pair := ref doc.pairs[idx];
+    put_quoted (string.view pair.key) out;
+    put_bytes (
+      str.bytes (
+        match step with
+          | 0 -> ":"
+          | _ -> ": "
+      )
+    ) out;
+    emit_node step indent doc pair.val out;
+    let _ := match 1 < left with
+      | true  -> put_byte 44 out
+      | false -> ();
+    emit_obj_pairs step indent doc (idx + 1) (left - 1) out
+  )
+  | _ _ _ _ _ _ -> ()
+
+let emit_node :
+  u32 -> u32 -> ref jdoc -> u32 -> mut (vec u8) ->
+    () / alloc, fail oom, state, diverge :=
+  | step indent doc id out when id < vec.len doc.nodes -> (
+    match ref doc.nodes[id] with
+      | jnull        -> put_bytes (str.bytes "null")  out
+      | jbool true   -> put_bytes (str.bytes "true")  out
+      | jbool false  -> put_bytes (str.bytes "false") out
+      | jint n       -> put_i64 n out
+      | jfloat x     -> put_f64 x out
+      | jstr s       -> put_quoted (string.view s)    out
+      | jarr (_,  0) -> put_bytes  (str.bytes   "[]") out
+      | jarr (st, ct) -> (
+        put_byte 91 out;
+        emit_arr_elems step (indent + step) doc st ct out;
+        let _ := match step with
+          | 0 -> ()
+          | _ -> (
+            put_byte   10     out;
+            put_spaces indent out
+          );
+        put_byte 93 out
+      )
+      | jobj (_,  0)  -> put_bytes (str.bytes "{}") out
+      | jobj (st, ct) -> (
+        put_byte 123 out;
+        emit_obj_pairs step (indent + step) doc st ct out;
+        let _ := match step with
+          | 0 -> ()
+          | _ -> (
+            put_byte   10     out;
+            put_spaces indent out
+          );
+        put_byte 125 out
+      )
+  )
+  | _ _ _ _ _ -> ()
+
+// --- Filter parser ---
 
 let name_end : u32 -> str -> u32 / diverge :=
   | i s -> match str.get i s with
@@ -51,333 +751,540 @@ let name_end : u32 -> str -> u32 / diverge :=
     | _       -> i
 
 let check_name : str -> () / fail string, diverge :=
-  | "" -> fail "empty field"
+  | "" -> fail_s "empty field"
   | s  -> match name_end 0 s with
     | n when n = str.len s -> ()
-    | _                    -> fail "invalid field: ${s}"
+    | _                    -> fail_s "invalid field: ${s}"
 
-let indices : str -> list step / alloc, fail oom, fail string, diverge :=
-  | "" -> nil
-  | s  -> match text.drop_start "[" s with
-    | none -> fail "invalid index: ${s}"
+let parse_indices :
+  str -> mut (vec step) -> () / alloc, fail oom, fail string, state, diverge :=
+  | "" _  -> ()
+  | s dst -> match text.drop_start "[" s with
+    | none -> fail_s "invalid index: ${s}"
     | some rest -> match text.cut "]" rest with
-      | none -> fail "missing ]"
+      | none -> fail_s "missing ]"
       | some (digits, tail) -> match u32.parse digits with
-        | err _ -> fail "expected an unsigned index"
-        | ok n  -> cons (index n, indices tail)
+        | err _ -> fail_s "expected an unsigned index"
+        | ok n  -> (
+          match vec.push (index n) dst with
+            | err _ -> fail (oom ())
+            | ok _  -> parse_indices tail dst
+        )
 
-let parts : bool -> str -> list step / alloc, fail oom, fail string, diverge :=
-  | first s when first ∧ text.starts "[" s -> indices s
-  | _ s -> match text.cut "[" s with
+let parse_parts :
+  bool -> str -> mut (vec step) -> () / alloc, fail oom, fail string, state, diverge :=
+  | first s dst when first ∧ text.starts "[" s -> parse_indices s dst
+  | _ s dst -> match text.cut "[" s with
     | none -> (
       check_name s;
-      cons (field "${s}", nil)
+      match vec.push (field "${s}") dst with
+        | err _ -> fail (oom ())
+        | ok _  -> ()
     )
     | some (k, more) -> (
       check_name k;
+      match vec.push (field "${k}") dst with
+        | err _ -> fail (oom ())
+        | ok _  -> ();
       let tail : string := "[${more}";
-      cons (field "${k}", indices (string.view tail))
+      parse_indices (string.view tail) dst
     )
 
-let segments : bool -> str -> list step / alloc, fail oom, fail string, diverge :=
-  | first s -> match text.cut "." s with
-    | none              -> parts first s
-    | some (head, tail) -> list.append (segments false tail) (parts first head)
-
-let pointer : str -> list step / alloc, fail oom, fail string, diverge :=
-  | "." -> nil
-  | s   -> match text.drop_start "." s with
-    | none      -> fail "expected a path: ${s}"
-    | some rest -> segments true rest
-
-let check_object : ref json.json -> () / fail string :=
-  | json.null      -> ()
-  | json.members _ -> ()
-  | _              -> fail "expected an object"
-
-let lookup :
-  ref (list step) -> ref {r} json.json -> option (ref {r} json.json) / fail string :=
-  | nil x       -> some x
-  | _ json.null -> none
-  | (cons (field k, tail)) x -> (
-    check_object x;
-    match json.member (string.view k) x with
-      | none       -> none
-      | some found -> lookup tail found
-  )
-  | (cons (index n, tail)) x -> match x with
-    | json.items _ -> (
-      match json.item n x with
-        | none       -> none
-        | some found -> lookup tail found
+let parse_segments :
+  bool -> str -> mut (vec step) -> () / alloc, fail oom, fail string, state, diverge :=
+  | first s dst -> match text.cut "." s with
+    | none -> parse_parts first s dst
+    | some (head, tail) -> (
+      parse_parts    first head dst;
+      parse_segments false tail dst
     )
-    | _            -> fail "expected an array"
 
-let condition : str -> str -> str -> stage / alloc, fail oom, fail string, diverge :=
-  | lhs op rhs -> (
-    let p := pointer (text.trim lhs);
-    match read_json (text.trim rhs) with
-      | json.whole  n -> select (p, "${op}", json.whole  n)
-      | json.number n -> select (p, "${op}", json.number n)
-      | _             -> fail "expected a number"
+let parse_pointer :
+  str -> mut (vec step) -> (u32, u32) / alloc, fail oom, fail string, state, diverge :=
+  | "." dst -> (vec.len dst, 0)
+  | s dst   -> match text.drop_start "." s with
+    | none -> fail_s "expected a path: ${s}"
+    | some rest -> (
+      let start := vec.len dst;
+      parse_segments true rest dst;
+      (start, vec.len dst - start)
+    )
+
+let parse_limit : str -> limit_val / alloc, fail oom, fail string, diverge :=
+  | raw -> (
+    let data  := str.bytes raw;
+    let start := solid 0 data;
+    let (node, end) := parse_number start data;
+    let tail := solid end data;
+    match decide_bool (tail = slice.len data) with
+      | false -> fail_s "expected a number"
+      | true  -> match node with
+        | jint n   -> lim_int n
+        | jfloat x -> lim_float x
+        | _        -> fail_s "expected a number"
   )
 
-let predicate : str -> list string -> stage / alloc, fail oom, fail string, diverge :=
-  | _ nil -> fail "expected a comparison"
-  | s (cons (op, rest)) -> match text.cut (string.view op) s with
-    | some (a, b) -> condition a (string.view op) b
-    | none        -> predicate s rest
+let parse_predicate :
+  str -> mut (vec step) -> stage / alloc, fail oom, fail string, state, diverge :=
+  | s steps -> match text.cut ">=" s with
+    | some (a, b) -> (
+      let (st, ct) := parse_pointer (text.trim a) steps;
+      st_select (st, ct, op_ge, parse_limit (text.trim b))
+    )
+    | none -> match text.cut "<=" s with
+      | some (a, b) -> (
+        let (st, ct) := parse_pointer (text.trim a) steps;
+        st_select (st, ct, op_le, parse_limit (text.trim b))
+      )
+      | none -> match text.cut "==" s with
+        | some (a, b) -> (
+          let (st, ct) := parse_pointer (text.trim a) steps;
+          st_select (st, ct, op_eq, parse_limit (text.trim b))
+        )
+        | none -> match text.cut "!=" s with
+          | some (a, b) -> (
+            let (st, ct) := parse_pointer (text.trim a) steps;
+            st_select (st, ct, op_ne, parse_limit (text.trim b))
+          )
+          | none -> match text.cut ">" s with
+            | some (a, b) -> (
+              let (st, ct) := parse_pointer (text.trim a) steps;
+              st_select (st, ct, op_gt, parse_limit (text.trim b))
+            )
+            | none -> match text.cut "<" s with
+              | some (a, b) -> (
+                let (st, ct) := parse_pointer (text.trim a) steps;
+                st_select (st, ct, op_lt, parse_limit (text.trim b))
+              )
+              | none -> fail_s "expected a comparison"
 
-let key : string -> string / fail string, diverge :=
-  | s -> (
-    let k := text.trim (string.view s);
+let has_pkey : str -> slice proj_key -> u32 -> u32 -> bool :=
+  | k keys i stop when i < stop ∧ i < slice.len keys -> (
+    match text.equal k (string.view keys[i].name) with
+      | true  -> true
+      | false -> has_pkey k keys (i + 1) stop
+  )
+  | _ _ _ _ -> false
+
+let make_proj_prefix : bool -> bool -> str -> string / alloc, fail oom :=
+  | true true  k  -> "\"${k}\":"
+  | true false k  -> ",\"${k}\":"
+  | false true  k -> "\n  \"${k}\": "
+  | false false k -> ",\n  \"${k}\": "
+
+let parse_proj_keys :
+  bool -> bool -> str -> u32 -> mut (vec proj_key) ->
+    () / alloc, fail oom, fail string, state, diverge :=
+  | compact first s start dst -> (
+    let (head, rest_opt) := match text.cut "," s with
+      | some (h, t) -> (h, some t)
+      | none        -> (s, none);
+    let k := text.trim head;
     check_name k;
-    "${k}"
+    match has_pkey k (vec.view dst) start (vec.len dst) with
+      | true  -> fail_s "duplicate field: ${k}"
+      | false -> ();
+    let sk := slot_of_str k;
+    let pk := proj_key (
+      name   := "${k}",
+      slot_k := sk,
+      tag    := (u64 1) << (sk & 63),
+      prefix := make_proj_prefix compact first k
+    );
+    match vec.push pk dst with
+      | err _ -> fail (oom ())
+      | ok _  -> ();
+    match rest_opt with
+      | none      -> ()
+      | some tail -> parse_proj_keys compact false tail start dst
   )
 
-let compile : string -> stage / alloc, fail oom, fail string, diverge :=
-  | word -> match text.trim (string.view word) with
-    | ".[]" -> each nil
+let compile_stage :
+  bool -> str -> mut (vec step) -> mut (vec proj_key) ->
+    stage / alloc, fail oom, fail string, state, diverge :=
+  | compact raw steps pkeys -> match text.trim raw with
+    | ".[]" -> st_each (0, 0)
     | s when text.starts "select(" s -> (
       match text.drop_start "select(" s with
         | some rest -> (
           match text.drop_end ")" rest with
-            | some test -> predicate test (text.parts " " ">= <= == != > <")
-            | none      -> fail "expected )"
+            | some test -> parse_predicate test steps
+            | none      -> fail_s "expected )"
         )
-        | none -> fail "invalid select"
+        | none -> fail_s "invalid select"
     )
     | s when text.starts "{" s -> (
       match text.drop_start "{" s with
         | some rest -> (
           match text.drop_end "}" rest with
-            | some fields -> project (list.map key (text.parts "," fields))
-            | none        -> fail "expected }"
+            | some flds -> (
+              let start := vec.len pkeys;
+              parse_proj_keys compact true flds start pkeys;
+              st_project (start, vec.len pkeys - start)
+            )
+            | none -> fail_s "expected }"
         )
-        | none -> fail "invalid projection"
+        | none -> fail_s "invalid projection"
     )
     | s -> match text.drop_end "[]" s with
-      | some p -> each (pointer p)
-      | none   -> path (pointer s)
+      | some p -> st_each (parse_pointer p steps)
+      | none   -> st_path (parse_pointer s steps)
 
-let compare : f64 -> f64 -> u32 :=
+let compile_stages :
+  bool -> str -> mut (vec step) -> mut (vec proj_key) -> mut (vec stage) ->
+    () / alloc, fail oom, fail string, state, diverge :=
+  | compact s steps pkeys dst -> (
+    let (head, rest_opt) := match text.cut "|" s with
+      | some (h, t) -> (h, some t)
+      | none        -> (s, none);
+    let st := compile_stage compact head steps pkeys;
+    match vec.push st dst with
+      | err _ -> fail (oom ())
+      | ok _  -> ();
+    match rest_opt with
+      | none      -> ()
+      | some tail -> compile_stages compact tail steps pkeys dst
+  )
+
+let validate_stages : slice stage -> u32 -> () / fail string :=
+  | stages i when i < slice.len stages -> (
+    match stages[i] with
+      | st_project _ when i + 1 < slice.len stages -> fail_s "projection must be last"
+      | _                                          -> validate_stages stages (i + 1)
+  )
+  | _ _ -> ()
+
+let pkeys_mask : slice proj_key -> u32 -> u32 -> u64 -> u64 :=
+  | keys i stop acc when i < stop ∧ i < slice.len keys ->
+    pkeys_mask keys (i + 1) stop (acc | keys[i].tag)
+  | _ _ _ acc -> acc
+
+let build_fast :
+  slice stage -> slice step -> slice proj_key -> u32 -> u64 -> mut (vec fast_stage) ->
+    (bool, u64) / alloc, fail oom, state :=
+  | stages steps pkeys i acc out when i < slice.len stages -> (
+    let last := decide_bool (i + 1 = slice.len stages);
+    match stages[i] with
+      | st_project (st, ct) when last -> (
+        match vec.push (f_proj (st, ct)) out with
+          | err _ -> fail (oom ())
+          | ok _  -> (true, pkeys_mask pkeys st (st + ct) acc)
+      )
+      | st_path (st, 1) when last ∧ st < slice.len steps     -> (
+        match ref steps[st] with
+          | field k -> (
+            let sk  := slot_of_str (string.view k);
+            let tag := (u64 1) << (sk & 63);
+            match vec.push (f_path ("${k}", sk, tag)) out with
+              | err _ -> fail (oom ())
+              | ok _  -> (true, acc | tag)
+          )
+          | _       -> (false, 0xffffffffffffffff)
+      )
+      | st_select (st, 1, op, lim) when st < slice.len steps -> (
+        match ref steps[st] with
+          | field k -> (
+            let sk  := slot_of_str (string.view k);
+            let tag := (u64 1) << (sk & 63);
+            match vec.push (f_select ("${k}", sk, tag, op, lim)) out with
+              | err _ -> fail (oom ())
+              | ok _  -> build_fast stages steps pkeys (i + 1) (acc | tag) out
+          )
+          | _       -> (false, 0xffffffffffffffff)
+      )
+      | _ -> (false, 0xffffffffffffffff)
+  )
+  | _ _ _ _ _ _ -> (false, 0xffffffffffffffff)
+
+let make_plan :
+  provider -> bool -> str -> plan / alloc, fail oom, fail string, state, diverge :=
+  | room compact source -> (
+    let steps   := mut (vec.empty_in room ());
+    let pkeys   := mut (vec.empty_in room ());
+    let stages  := mut (vec.empty_in room ());
+    let fstages := mut (vec.empty_in room ());
+    compile_stages compact source steps pkeys stages;
+    validate_stages (vec.view stages) 0;
+    let st_v := vec.view stages;
+    let (is_each, start_idx) := match slice.len st_v with
+      | n when 1 < n -> (
+        match st_v[0] with
+          | st_each (_, 0) -> (true, 1)
+          | _              -> (false, 0)
+      )
+      | _            -> (false, 0);
+    let (is_fast, wanted) := build_fast st_v (vec.view steps) (
+      vec.view pkeys
+    ) start_idx 0 fstages;
+    plan (
+      steps   := steps,
+      stages  := stages,
+      pkeys   := pkeys,
+      fstages := fstages,
+      is_each := is_each,
+      is_fast := is_fast,
+      wanted  := wanted
+    )
+  )
+
+// --- Comparisons ---
+
+let cmp_f64 : f64 -> f64 -> u32 :=
   | a b when a < b -> 0
   | a b when b < a -> 2
   | _ _            -> 1
 
-let order : ref json.json -> ref json.json -> u32 :=
-  | (json.whole a) (json.whole b) when a < b -> 0
-  | (json.whole a) (json.whole b) when b < a -> 2
-  | (json.whole  _) (json.whole  _)          -> 1
-  | (json.number a) (json.whole  b)          -> compare a (f64.of_i64 b)
-  | (json.whole  a) (json.number b)          -> compare (f64.of_i64 a) b
-  | (json.number a) (json.number b)          -> compare a b
-  | json.null _     -> 0
-  | (json.flag _) _ -> 0
-  | _ _             -> 2
+let order_int : i64 -> ref limit_val -> u32 :=
+  | a (lim_int b) when a < b -> 0
+  | a (lim_int b) when b < a -> 2
+  | _ (lim_int _)            -> 1
+  | a (lim_float b)          -> cmp_f64 (f64.of_i64 a) b
 
-let accepts : str -> u32 -> bool :=
-  | "==" n -> decide_bool (n = 1)
-  | "!=" 1 -> false
-  | "!=" _ -> true
-  | ">=" 0 -> false
-  | ">=" _ -> true
-  | "<=" 2 -> false
-  | "<=" _ -> true
-  | ">" n  -> decide_bool (n = 2)
-  | _ n    -> decide_bool (n = 0)
+let order_node : ref jnode -> ref limit_val -> u32 :=
+  | (jint a) lim             -> order_int a lim
+  | (jfloat a) (lim_int   b) -> cmp_f64 a (f64.of_i64 b)
+  | (jfloat a) (lim_float b) -> cmp_f64 a b
+  | jnull _     -> 0
+  | (jbool _) _ -> 0
+  | _ _         -> 2
 
-let output : ref string -> () / io, fail string :=
-  | s -> match host.print s with
-    | ok _      -> ()
-    | err cause -> fail (host.reason cause)
+let accepts_op : cmp_op -> u32 -> bool :=
+  | op_eq n -> decide_bool (n = 1)
+  | op_ne 1 -> false
+  | op_ne _ -> true
+  | op_ge 0 -> false
+  | op_ge _ -> true
+  | op_le 2 -> false
+  | op_le _ -> true
+  | op_gt n -> decide_bool (n = 2)
+  | op_lt n -> decide_bool (n = 0)
 
-let flush : mut builder.builder -> () / io, state, fail string :=
-  | page when builder.is_empty page -> ()
-  | page -> (
-    let answer := host.write_output (str.bytes (builder.view page));
-    builder.clear page;
-    match answer with
-      | ok _      -> ()
-      | err cause -> fail (host.reason cause)
+// --- General DOM execution (fallback) ---
+
+let find_member : str -> ref jdoc -> u32 -> u32 -> option u32 :=
+  | key doc idx left when 0 < left ∧ idx < vec.len doc.pairs -> (
+    let pair := ref doc.pairs[idx];
+    match text.equal key (string.view pair.key) with
+      | true  -> some pair.val
+      | false -> find_member key doc (idx + 1) (left - 1)
+  )
+  | _ _ _ _ -> none
+
+let lookup_dom :
+  slice step -> u32 -> u32 -> ref jdoc -> u32 -> option u32 / fail string :=
+  | _ _ 0 _ node -> some node
+  | steps idx left doc node when idx < slice.len steps ∧ node < vec.len doc.nodes -> (
+    match ref doc.nodes[node] with
+      | jnull -> none
+      | _     -> match ref steps[idx] with
+        | field k -> (
+          match ref doc.nodes[node] with
+            | jobj (st, ct) -> (
+              match find_member (string.view k) doc st ct with
+                | none   -> none
+                | some v -> lookup_dom steps (idx + 1) (left - 1) doc v
+            )
+            | _             -> fail_s "expected an object"
+        )
+        | index n -> (
+          match ref doc.nodes[node] with
+            | jarr (st, ct) -> (
+              match n < ct ∧ st + n < vec.len doc.elems with
+                | true  -> lookup_dom steps (idx + 1) (left - 1) doc doc.elems[st + n]
+                | false -> none
+            )
+            | _             -> fail_s "expected an array"
+        )
+  )
+  | _ _ _ _ _ -> none
+
+let emit_dom_value :
+  ref mode -> ref jdoc -> u32 -> mut (vec u8) ->
+    () / io, alloc, state, fail oom, fail string, diverge :=
+  | m doc node page when node < vec.len doc.nodes -> (
+    let _ := match ref doc.nodes[node] with
+      | jstr s when m.raw -> put_bytes (str.bytes (string.view s)) page
+      | _ when m.compact  -> emit_node 0 0 doc node page
+      | _                 -> emit_node 2 0 doc node page;
+    append_out (str.bytes "\n") page
+  )
+  | _ _ _ _ -> ()
+
+let emit_dom_proj_fields :
+  bool -> slice proj_key -> u32 -> u32 -> ref jdoc -> u32 -> u32 -> mut (vec u8) ->
+    () / alloc, fail oom, state, diverge :=
+  | _ _ _ 0 _ _ _ _ -> ()
+  | compact pkeys idx left doc st ct page when idx < slice.len pkeys -> (
+    let pk := ref pkeys[idx];
+    put_bytes (str.bytes (string.view pk.prefix)) page;
+    let _ := match find_member (string.view pk.name) doc st ct with
+      | none   -> put_bytes (str.bytes "null") page
+      | some v -> match compact with
+        | true  -> emit_node 0 0 doc v page
+        | false -> emit_node 2 2 doc v page;
+    emit_dom_proj_fields compact pkeys (idx + 1) (left - 1) doc st ct page
+  )
+  | _ _ _ _ _ _ _ _ -> ()
+
+let end_object_bytes : bool -> bytes :=
+  | true  -> str.bytes "}\n"
+  | false -> str.bytes "\n}\n"
+
+let run_dom_elems :
+  ref mode -> ref plan -> u32 -> ref jdoc -> u32 -> u32 -> mut (vec u8) ->
+    () / io, alloc, state, fail oom, fail string, diverge :=
+  | _ _ _ _ _ 0 _ -> ()
+  | m p st_i doc idx left page when idx < vec.len doc.elems -> (
+    run_dom m p st_i doc doc.elems[idx] page;
+    run_dom_elems m p st_i doc (idx + 1) (left - 1) page
+  )
+  | _ _ _ _ _ _ _ -> ()
+
+let run_dom :
+  ref mode -> ref plan -> u32 -> ref jdoc -> u32 -> mut (vec u8) ->
+    () / io, alloc, state, fail oom, fail string, diverge :=
+  | m p st_i doc node page when st_i = vec.len p.stages ->
+    emit_dom_value m doc node page
+  | m p st_i doc node page when st_i < vec.len p.stages ∧ node < vec.len doc.nodes -> (
+    match p.stages[st_i] with
+      | st_project (pk_st, pk_ct) -> (
+        let (obj_st, obj_ct) := match ref doc.nodes[node] with
+          | jobj (s, c)      -> (s, c)
+          | jnull            -> (0, 0)
+          | _ when pk_ct = 0 -> (0, 0)
+          | _                -> fail_s "expected an object";
+        put_byte 123 page;
+        emit_dom_proj_fields m.compact (
+          vec.view p.pkeys
+        ) pk_st pk_ct doc obj_st obj_ct page;
+        append_out (end_object_bytes m.compact) page
+      )
+      | st_path (s_st, s_ct) -> (
+        match lookup_dom (vec.view p.steps) s_st s_ct doc node with
+          | none   -> (
+            // Represent missing path as null (push not needed: handle null directly).
+            run_dom_null m p (st_i + 1) doc page
+          )
+          | some v -> run_dom m p (st_i + 1) doc v page
+      )
+      | st_each (s_st, s_ct) -> (
+        match lookup_dom (vec.view p.steps) s_st s_ct doc node with
+          | some arr_id when arr_id < vec.len doc.nodes -> (
+            match ref doc.nodes[arr_id] with
+              | jarr (st, ct) -> run_dom_elems m p (st_i + 1) doc st ct page
+              | _             -> fail_s "expected array"
+          )
+          | _                                           -> fail_s "expected array"
+      )
+      | st_select (s_st, s_ct, op, lim) -> (
+        let ord := match lookup_dom (vec.view p.steps) s_st s_ct doc node with
+          | some v when v < vec.len doc.nodes -> order_node (ref doc.nodes[v]) (ref lim)
+          | _                                 -> 0;
+        match accepts_op op ord with
+          | true  -> run_dom m p (st_i + 1) doc node page
+          | false -> ()
+      )
+  )
+  | _ _ _ _ _ _ -> ()
+
+let run_dom_null :
+  ref mode -> ref plan -> u32 -> ref jdoc -> mut (vec u8) ->
+    () / io, alloc, state, fail oom, fail string, diverge :=
+  | m p st_i _ page when st_i = vec.len p.stages -> append_out (str.bytes "null\n") page
+  | m p st_i doc page when st_i < vec.len p.stages -> (
+    match p.stages[st_i] with
+      | st_project (pk_st, pk_ct) -> (
+        put_byte 123 page;
+        emit_dom_proj_fields m.compact (vec.view p.pkeys) pk_st pk_ct doc 0 0 page;
+        append_out (end_object_bytes m.compact) page
+      )
+      | st_path _ -> run_dom_null m p (st_i + 1) doc page
+      | st_each _ -> fail_s "expected array"
+      | st_select (_, _, op, _) -> (
+        match accepts_op op 0 with
+          | true  -> run_dom_null m p (st_i + 1) doc page
+          | false -> ()
+      )
+  )
+  | _ _ _ _ _ -> ()
+
+let run_fallback_bytes :
+  provider -> ref mode -> ref plan -> bytes -> mut (vec u8) ->
+    () / io, alloc, state, fail oom, fail string, diverge :=
+  | room m p data page -> (
+    let doc := mut (
+      jdoc (
+        nodes := vec.empty_in room (),
+        elems := vec.empty_in room (),
+        pairs := vec.empty_in room ()
+      )
+    );
+    let root := parse_doc room data doc;
+    run_dom m p 0 doc root page
   )
 
-let drain : mut builder.builder -> () / io, state, fail string :=
-  | page when builder.len page < 65536 -> ()
-  | page -> flush page
+// --- Fast-path streaming scanner & renderer directly on bytes (zero attempt) ---
 
-let append :
-  str -> mut builder.builder -> () / io, alloc, state, fail oom, fail string :=
-  | s page -> (
-    builder.add s page;
-    drain page
+let half4 : u8 -> u8 -> u8 -> u8 -> u32 :=
+  | a b c d -> (u32 a | (u32 b << 8) | (u32 c << 16) | (u32 d << 24))
+
+let index_of8 : u64 -> u32 :=
+  | mask -> (
+    let first := (mask & (0 - mask)) >> 7;
+    u32 (((first * 0x0001020304050607) >> 56) & 7)
   )
 
-let emit :
-  ref mode -> ref json.json -> mut builder.builder ->
-    () / io, alloc, state, fail oom, fail string :=
-  | m x page -> (
-    match x with
-      | json.text s when m.raw -> append (string.view s) page
-      | _ when m.compact       -> json.add 0 0 x page
-      | _                      -> json.add 2 0 x page;
-    append "\n" page
+let str_stop_mask : u64 -> u64 :=
+  | w -> (
+    let ones := 0x0101010101010101;
+    let x1   := w ^ 0x2222222222222222;
+    let x2   := w ^ 0x5c5c5c5c5c5c5c5c;
+    ((x1 - ones) | (x2 - ones) | (w - 0x2020202020202020))
+      & (w ^ 0x8080808080808080)
+      & 0x8080808080808080
   )
 
-let label :
-  bool -> bool -> str -> mut {r} builder.builder -> () / alloc, fail oom, state r :=
-  | small first key b -> (
-    match first with
-      | true  -> ()
-      | false -> builder.add "," b;
-    match small with
-      | true  -> ()
-      | false -> builder.add "\n  " b;
-    json.quote key b;
-    match small with
-      | true  -> builder.add ":"  b
-      | false -> builder.add ": " b
-  )
-
-let end_object : bool -> str :=
-  | true  -> "}\n"
-  | false -> "\n}\n"
-
-let fields :
-  bool -> bool -> ref (list string) -> ref json.json -> mut {r} builder.builder ->
-    () / alloc, fail oom, state r :=
-  | _ _ nil _ _ -> ()
-  | small first (cons (k, rest)) x b -> (
-    label small first (string.view k) b;
-    match json.member (string.view k) x with
-      | none   -> builder.add "null" b
-      | some v -> match small with
-        | true  -> json.add 0 0 v b
-        | false -> json.add 2 2 v b;
-    fields small false rest x b
-  )
-
-let projection :
-  ref mode -> ref (list string) -> ref json.json -> mut builder.builder ->
-    () / alloc, fail oom, io, state, fail string :=
-  | (raw := _, compact := small) keys x page -> (
-    // A later error flushes the page. Reject a bad input before writing the brace.
-    match keys with
-      | nil -> ()
-      | _   -> check_object x;
-    builder.add "{" page;
-    fields small true keys x page;
-    append (end_object small) page
-  )
-
-let unique : ref (list string) -> () / fail string :=
-  | nil -> ()
-  | cons (k, rest) -> match list.any (same_key (string.view k)) rest with
-    | true  -> fail "duplicate field: ${k}"
-    | false -> unique rest
-
-let same_key : str -> ref string -> bool :=
-  | k other -> text.equal k (string.view other)
-
-let validate : ref (list stage) -> () / fail string :=
-  | nil -> ()
-  | cons (project keys, nil) -> unique keys
-  | cons (project _,    _)   -> fail "projection must be last"
-  | cons (_, tail)           -> validate tail
-
-let run :
-  ref mode -> ref (list stage) -> ref json.json -> mut builder.builder ->
-    () / io, state, alloc, fail oom, fail string, diverge :=
-  | m nil x page -> emit m x page
-  | m (cons (project keys, nil)) x page -> projection m keys x page
-  | _ (cons (project _, _)) _ _         -> fail "projection must be last"
-  | m (cons (path p, more)) x page -> (
-    match lookup p x with
-      | none   -> run m more json.null page
-      | some v -> run m more v page
-  )
-  | m (cons (each p, more)) x page -> (
-    match lookup p x with
-      | some (json.items xs) -> elements m more xs page
-      | _                    -> fail "expected array"
-  )
-  | m (cons (select (p, op, limit), more)) x page -> (
-    let n := match lookup p x with
-      | some value -> order value limit
-      | none       -> 0;
-    match accepts (string.view op) n with
-      | true  -> run m more x page
-      | false -> ()
-  )
-
-let elements :
-  ref mode -> ref (list stage) -> ref (list json.json) -> mut builder.builder ->
-    () / io, state, alloc, fail oom, fail string, diverge :=
-  | _ _ nil _ -> ()
-  | m steps (cons (x, xs)) page -> (
-    run m steps x page;
-    elements m steps xs page
-  )
-
-// A repeated slot may hide a duplicate. Defer to the decoder in that case.
-// Only slots marked in this record are live, and lookup checks the name.
-let slot : u32 -> u32 -> bytes -> u32 :=
-  | from stop data when from < stop ∧ stop ≤ slice.len data -> (
-    let size := stop - from;
-    let ends := u32 data[from] + u32 data[stop - 1] * 3;
-    let sum  := size * 5 + ends + u32 data[from + (size >> 1)] * 7;
-    sum & 63
-  )
-  | _ _ _ -> 1
-
-let simple : ref (list stage) -> bool :=
-  | cons (project _, nil) -> true
-  | cons (path (cons (field _, nil)), nil)          -> true
-  | cons (select (cons (field _, nil), _, _), rest) -> simple rest
-  | _                                               -> false
-
-let byte : u32 -> bytes -> u8 :=
-  | at data when at < slice.len data -> data[at]
-  | _ _ -> 0
-
-let solid : u32 -> bytes -> u32 / diverge :=
-  | at data when at < slice.len data ∧ data[at] ≤ 32 -> (
-    match data[at] with
-      | c when (c = 32) ∨ (c = 9) ∨ (c = 10) ∨ (c = 13) -> solid (at + 1) data
-      | _                                               -> at
-  )
-  | at _ -> at
-
-let closing : u32 -> bytes -> u32 / fail string, diverge :=
+let closing_scalar : u32 -> bytes -> u32 / diverge :=
   | at data when at < slice.len data -> (
     match data[at] with
       | 34            -> at
-      | 92            -> fail "escape"
-      | c when c < 32 -> fail "control"
-      | _             -> closing (at + 1) data
+      | 92            -> 0xffffffff
+      | c when c < 32 -> 0xffffffff
+      | _             -> closing_scalar (at + 1) data
   )
-  | _ _ -> fail "unterminated"
+  | _ _ -> 0xffffffff
 
-let piece : u32 -> u32 -> str -> str / fail string :=
-  | from stop s -> match str.slice from stop s with
-    | ok part -> part
-    | err _   -> fail "slice"
+let closing_opt : u32 -> bytes -> u32 / diverge :=
+  | at data when at < slice.len data ∧ 8 ≤ slice.len data - at -> (
+    let lo := half4 data[at] data[at + 1] data[at + 2] data[at + 3];
+    let hi := half4 data[at + 4] data[at + 5] data[at + 6] data[at + 7];
+    let w  := u64 lo | (u64 hi << 32);
+    match str_stop_mask w with
+      | 0    -> closing_opt (at + 8) data
+      | mask -> (
+        let pos := at + index_of8 mask;
+        match byte pos data with
+          | 34 -> pos
+          | _  -> 0xffffffff
+      )
+  )
+  | at data -> closing_scalar at data
 
 let digits : u32 -> i64 -> bytes -> (i64, u32) / diverge :=
   | at n data when n < 100000000000000000 ∧ at < slice.len data ∧ data[at] - 48 < 10 ->
     digits (at + 1) (n * 10 + i64 (data[at] & 15)) data
   | at n _ -> (n, at)
 
-let match_true : u32 -> bytes -> u32 / fail string :=
+let match_true_opt : u32 -> bytes -> u32 :=
   | at data
     when at < slice.len data
       ∧ 3 < slice.len data - at
       ∧ (data[at + 1] = 114)
       ∧ (data[at + 2] = 117)
       ∧ (data[at + 3] = 101) -> at + 4
-  | _ _ -> fail "literal"
+  | _ _ -> 0xffffffff
 
-let match_false : u32 -> bytes -> u32 / fail string :=
+let match_false_opt : u32 -> bytes -> u32 :=
   | at data
     when at < slice.len data
       ∧ 4 < slice.len data - at
@@ -385,56 +1292,44 @@ let match_false : u32 -> bytes -> u32 / fail string :=
       ∧ (data[at + 2] = 108)
       ∧ (data[at + 3] = 115)
       ∧ (data[at + 4] = 101) -> at + 5
-  | _ _ -> fail "literal"
+  | _ _ -> 0xffffffff
 
-let match_null : u32 -> bytes -> u32 / fail string :=
+let match_null_opt : u32 -> bytes -> u32 :=
   | at data
     when at < slice.len data
       ∧ 3 < slice.len data - at
       ∧ (data[at + 1] = 117)
       ∧ (data[at + 2] = 108)
       ∧ (data[at + 3] = 108) -> at + 4
-  | _ _ -> fail "literal"
+  | _ _ -> 0xffffffff
 
-let skip_digits : u32 -> bytes -> u32 / diverge :=
-  | at data when at < slice.len data ∧ data[at] - 48 < 10 -> skip_digits (at + 1) data
-  | at _ -> at
+let skip_scalar_c : u8 -> u32 -> bytes -> u32 / diverge :=
+  | 34 at data  -> (
+    let end := closing_opt (at + 1) data;
+    match end with
+      | 0xffffffff -> 0xffffffff
+      | _          -> end + 1
+  )
+  | 116 at data -> match_true_opt  at data
+  | 102 at data -> match_false_opt at data
+  | 110 at data -> match_null_opt  at data
+  | 48 at _     -> at + 1
+  | c at data when c - 49 < 9 -> skip_digits (at + 1) data
+  | _ _ _ -> 0xffffffff
 
-let skip_scalar : u32 -> bytes -> u32 / fail string, diverge :=
-  | at data -> match byte at data with
-    | 34                -> closing (at + 1) data + 1
-    | 116               -> match_true  at data
-    | 102               -> match_false at data
-    | 110               -> match_null  at data
-    | 48                -> at + 1
-    | c when c - 49 < 9 -> skip_digits (at + 1) data
-    | _                 -> fail "other value"
-
-let scalar : u32 -> bytes -> (i64, u32) / fail string, diverge :=
-  | at data -> match byte at data with
-    | 34                -> (0, closing (at + 1) data + 1)
-    | 116               -> (0, match_true  at data)
-    | 102               -> (0, match_false at data)
-    | 110               -> (0, match_null  at data)
-    | 48                -> (0, at + 1)
-    | c when c - 49 < 9 -> digits (at + 1) (i64 (c & 15)) data
-    | _                 -> fail "other value"
-
-let slot_bit : str -> u64 :=
-  | k -> (u64 1) << (slot 0 (str.len k) (str.bytes k) & 63)
-
-let keys_mask : ref (list string) -> u64 -> u64 :=
-  | nil acc              -> acc
-  | (cons (k, rest)) acc -> keys_mask rest (acc | slot_bit (string.view k))
-
-let stages_mask : ref (list stage) -> u64 -> u64 :=
-  | nil acc -> acc
-  | (cons (project keys, nil)) acc               -> keys_mask keys acc
-  | (cons (path (cons (field k, nil)), nil)) acc -> (acc | slot_bit (string.view k))
-  | (cons (select (cons (field k, nil), _, _), rest)) acc ->
-    stages_mask rest (acc | slot_bit (string.view k))
-  | (cons (each nil, rest)) acc -> stages_mask rest acc
-  | _ acc -> 0xffffffffffffffff
+let scalar_c : u8 -> u32 -> bytes -> (i64, u32) / diverge :=
+  | 34 at data  -> (
+    let end := closing_opt (at + 1) data;
+    match end with
+      | 0xffffffff -> (0, 0xffffffff)
+      | _          -> (0, end + 1)
+  )
+  | 116 at data -> (0, match_true_opt  at data)
+  | 102 at data -> (0, match_false_opt at data)
+  | 110 at data -> (0, match_null_opt  at data)
+  | 48 at _     -> (0, at + 1)
+  | c at data when c - 49 < 9 -> digits (at + 1) (i64 (c & 15)) data
+  | _ _ _ -> (0, 0xffffffff)
 
 let span := (
   name   : u32,
@@ -447,206 +1342,6 @@ let span := (
 let empty_span : u32 -> span :=
   | _ -> span (name := 0, stop := 0, start := 0, end := 0, number := 0)
 
-let expect : u8 -> u32 -> bytes -> () / fail string :=
-  | c at data when byte at data = c -> ()
-  | _ _ _ -> fail "delimiter"
-
-let ws : bool -> u32 -> bytes -> u32 / diverge :=
-  | true at data  -> solid at data
-  | false at data -> line_end_ws at data
-
-let scan_fields :
-  bool -> u64 -> u64 -> u32 -> str -> mut (vec span) ->
-    (u64, u32) / fail bounds, fail string, state, diverge :=
-  | allow_nl wanted seen at s table -> (
-    let data := str.bytes s;
-    expect 34 at data;
-    let stop := closing (at + 1) data;
-    let k    := slot (at + 1) stop data;
-    let tag  := (u64 1) << (k & 63);
-    match seen & tag with
-      | 0 -> ()
-      | _ -> fail "possible duplicate";
-    let colon := match byte (stop + 1) data with
-      | 58 -> stop + 1
-      | _  -> (
-        let c := ws allow_nl (stop + 1) data;
-        expect 58 c data;
-        c
-      );
-    let start := match byte (colon + 1) data with
-      | c when 32 < c -> colon + 1
-      | _             -> ws allow_nl (colon + 1) data;
-    let end := match wanted & tag with
-      | 0 -> skip_scalar start data
-      | _ -> (
-        let (n, e) := scalar start data;
-        table[k] := span (
-          name   := at + 1,
-          stop   := stop,
-          start  := start,
-          end    := e,
-          number := n
-        );
-        e
-      );
-    let next := match byte end data with
-      | c when 32 < c -> end
-      | _             -> ws allow_nl end data;
-    match byte next data with
-      | 125 -> ((seen | tag), next + 1)
-      | 44  -> (
-        let after := match byte (next + 1) data with
-          | 34 -> next + 1
-          | _  -> ws allow_nl (next + 1) data;
-        scan_fields allow_nl wanted (seen | tag) after s table
-      )
-      | _   -> fail "object delimiter"
-  )
-
-let record :
-  u64 -> u32 -> bool -> str -> mut (vec span) ->
-    (u64, u32) / fail string, state, diverge :=
-  | wanted at whole s table -> (
-    let data  := str.bytes s;
-    let start := match byte at data with
-      | 123 -> at
-      | _   -> solid at data;
-    expect 123 start data;
-    let from := match byte (start + 1) data with
-      | c when 32 < c -> start + 1
-      | _             -> solid (start + 1) data;
-    let (seen, end) := match byte from data with
-      | 125 -> (0, from + 1)
-      | _   -> match with (attempt bounds) (scan_fields true wanted 0 from s table) with
-        | ok pair -> pair
-        | err _   -> fail "slot";
-    let next := solid end data;
-    match whole with
-      | true when next < str.len s -> fail "trailing data"
-      | _                          -> (seen, next)
-  )
-
-let find_span : str -> str -> u64 -> ref (vec span) -> option span / fail string :=
-  | key s seen table -> (
-    let k := slot 0 (str.len key) (str.bytes key);
-    match seen & ((u64 1) << (k & 63)) with
-      | 0 -> none
-      | _ when k < vec.len table -> (
-        let v := table[k];
-        match text.equal key (piece v.name v.stop s) with
-          | true  -> some v
-          | false -> none
-      )
-      | _                        -> none
-  )
-
-let put :
-  bool -> str -> str -> u64 -> ref (vec span) -> mut builder.builder ->
-    () / alloc, fail oom, fail string, state :=
-  | raw key s seen table page -> match find_span key s seen table with
-    | none   -> builder.add "null" page
-    | some v -> match raw with
-      | true when byte v.start (str.bytes s) = 34 ->
-        builder.add (piece (v.start + 1) (v.end - 1) s) page
-      | _ -> builder.add (piece v.start v.end s) page
-
-let put_fields :
-  bool -> bool -> ref (list string) -> str -> u64 -> ref (vec span) ->
-    mut builder.builder -> () / alloc, fail oom, fail string, state :=
-  | _ _ nil _ _ _ _ -> ()
-  | small first (cons (k, rest)) s seen table page -> (
-    label small first (string.view k) page;
-    put false (string.view k) s seen table page;
-    put_fields small false rest s seen table page
-  )
-
-let render :
-  ref mode -> ref (list stage) -> str -> u64 -> ref (vec span) -> mut builder.builder ->
-    () / alloc, fail oom, fail string, state :=
-  | m (cons (path (cons (field k, nil)), nil)) s seen table page -> (
-    put m.raw (string.view k) s seen table page;
-    builder.add "\n" page
-  )
-  | m (cons (project keys, nil)) s seen table page -> (
-    builder.add "{" page;
-    put_fields m.compact true keys s seen table page;
-    builder.add (end_object m.compact) page
-  )
-  | m (cons (select (cons (field k, nil), op, limit), rest)) s seen table page -> (
-    let n := match find_span (string.view k) s seen table with
-      | none   -> 0
-      | some v -> match byte v.start (str.bytes s) with
-        | 34                 -> 2
-        | c when c - 48 < 10 -> order (json.whole v.number) limit
-        | _                  -> 0;
-    match accepts (string.view op) n with
-      | true  -> render m rest s seen table page
-      | false -> ()
-  )
-  | _ _ _ _ _ _ -> fail "pipeline"
-
-let format := (
-  | document
-  | json_line
-)
-
-let input :
-  ref mode -> ref (list stage) -> bool -> u64 -> format -> mut (vec span) ->
-    mut builder.builder -> () -> str ->
-    () / io, state, alloc, fail oom, fail string, diverge :=
-  | m steps true wanted form table page () s  -> (
-    match with (attempt string) (record wanted 0 true s table) with
-      | ok (seen, _) -> (
-        render m steps s seen table page;
-        drain page
-      )
-      | err _ -> input m steps false wanted form table page () s
-  )
-  | m steps _ wanted document table page () s -> (
-    match with (attempt string) (read_json s) with
-      | ok x  -> run m steps x page
-      | err _ ->
-        text.lines (input m steps (simple steps) wanted json_line table page) () s
-  )
-  | m steps _ _ json_line _ page () s -> match text.trim_start s with
-    | "" -> ()
-    | _  -> run m steps (read_json s) page
-
-// Once a page fills, validate the rest before writing any part of the array.
-// Resume at the first unrendered item only after the closing bracket.
-let phase := (
-  | pending
-  | paused u32
-  | writing
-)
-
-let items :
-  ref mode -> ref (list stage) -> u64 -> str -> u32 -> phase -> mut (vec span) ->
-    mut builder.builder -> phase / io, state, alloc, fail oom, fail string, diverge :=
-  | m steps wanted s from status table page -> (
-    let data := str.bytes s;
-    let (seen, next) := record wanted from false s table;
-    let progress := match status with
-      | paused _ -> status
-      | pending when 65536 ≤ builder.len page -> paused from
-      | _ -> (
-        render m steps s seen table page;
-        match status with
-          | writing -> drain page
-          | _       -> ();
-        status
-      );
-    match byte next data with
-      | 93 -> (
-        match solid (next + 1) data with
-          | at when at = str.len s -> progress
-          | _                      -> fail "trailing data"
-      )
-      | 44 -> items m steps wanted s (next + 1) progress table page
-      | _  -> fail "array delimiter"
-  )
-
 let line_end_ws : u32 -> bytes -> u32 / diverge :=
   | at data when at < slice.len data -> (
     match data[at] with
@@ -655,87 +1350,405 @@ let line_end_ws : u32 -> bytes -> u32 / diverge :=
   )
   | at _ -> at
 
-let record_line :
-  u64 -> u32 -> str -> mut (vec span) -> (u64, u32) / fail string, state, diverge :=
-  | wanted at s table -> (
-    let data := str.bytes s;
-    expect 123 at data;
-    let from := match byte (at + 1) data with
-      | c when 32 < c -> at + 1
-      | _             -> line_end_ws (at + 1) data;
-    let (seen, end) := match byte from data with
-      | 125 -> (0, from + 1)
-      | _ -> match with (attempt bounds) (scan_fields false wanted 0 from s table) with
-        | ok pair -> pair
-        | err _   -> fail "slot";
-    let eol := match byte end data with
-      | 10 -> end
-      | _  -> line_end_ws end data;
-    match byte eol data with
-      | 10 -> (seen, solid (eol + 1) data)
-      | _ when eol = str.len s -> (seen, eol)
-      | _                      -> fail "trailing data"
+let ws : bool -> u32 -> bytes -> u32 / diverge :=
+  | true at data  -> solid at data
+  | false at data -> line_end_ws at data
+
+let find_colon : bool -> u32 -> bytes -> u32 / diverge :=
+  | allow_nl at data -> match byte at data with
+    | 58 -> at
+    | _  -> (
+      let c := ws allow_nl at data;
+      match byte c data with
+        | 58 -> c
+        | _  -> 0xffffffff
+    )
+
+let next_quoted_after_comma : bool -> u32 -> bytes -> u32 / diverge :=
+  | allow_nl at data -> match byte at data with
+    | 34 -> at
+    | _  -> (
+      let after := ws allow_nl at data;
+      match byte after data with
+        | 34 -> after
+        | _  -> 0xffffffff
+    )
+
+let scan_value_and_store :
+  bool -> u64 -> u32 -> u64 -> u32 -> u32 -> u32 -> bytes -> mut (vec span) ->
+    u32 / state, diverge :=
+  | allow_nl wanted k tag key_start stop colon data table -> (
+    let c0 := byte (colon + 1) data;
+    let (start, vc) := match c0 with
+      | c when 32 < c -> (colon + 1, c)
+      | _ -> (
+        let s := ws allow_nl (colon + 1) data;
+        (s, byte s data)
+      );
+    match wanted & tag with
+      | 0 -> skip_scalar_c vc start data
+      | _ -> (
+        let (n, e) := scalar_c vc start data;
+        match e with
+          | 0xffffffff -> 0xffffffff
+          | _ when k < vec.len table -> (
+            table[k] := span (
+              name   := key_start,
+              stop   := stop,
+              start  := start,
+              end    := e,
+              number := n
+            );
+            e
+          )
+          | _                        -> 0xffffffff
+      )
   )
 
+let finish_field :
+  bool -> u64 -> u64 -> u32 -> bytes -> mut (vec span) -> (u64, u32) / state, diverge :=
+  | allow_nl wanted seen2 end data table -> match byte end data with
+    | 44  -> (
+      let after := next_quoted_after_comma allow_nl (end + 1) data;
+      match after with
+        | 0xffffffff -> (0, 0xffffffff)
+        | _          -> scan_field_quoted allow_nl wanted seen2 after data table
+    )
+    | 125 -> (seen2, end + 1)
+    | _   -> (
+      let next := ws allow_nl end data;
+      match byte next data with
+        | 125 -> (seen2, next + 1)
+        | 44  -> (
+          let after := next_quoted_after_comma allow_nl (next + 1) data;
+          match after with
+            | 0xffffffff -> (0, 0xffffffff)
+            | _          -> scan_field_quoted allow_nl wanted seen2 after data table
+        )
+        | _   -> (0, 0xffffffff)
+    )
+
+let scan_field_quoted :
+  bool -> u64 -> u64 -> u32 -> bytes -> mut (vec span) -> (u64, u32) / state, diverge :=
+  | allow_nl wanted seen at data table -> (
+    let stop := closing_opt (at + 1) data;
+    match stop with
+      | 0xffffffff -> (0, 0xffffffff)
+      | _ -> (
+        let k   := slot (at + 1) stop data;
+        let tag := (u64 1) << (k & 63);
+        match seen & tag with
+          | 0 -> (
+            let colon := find_colon allow_nl (stop + 1) data;
+            match colon with
+              | 0xffffffff -> (0, 0xffffffff)
+              | _ -> (
+                let end := scan_value_and_store allow_nl wanted k tag (
+                  at + 1
+                ) stop colon data table;
+                match end with
+                  | 0xffffffff -> (0, 0xffffffff)
+                  | _ -> finish_field allow_nl wanted (seen | tag) end data table
+              )
+          )
+          | _ -> (0, 0xffffffff)
+      )
+  )
+
+let scan_fields_opt :
+  bool -> u64 -> u64 -> u32 -> bytes -> mut (vec span) -> (u64, u32) / state, diverge :=
+  | allow_nl wanted seen at data table -> match byte at data with
+    | 34 -> scan_field_quoted allow_nl wanted seen at data table
+    | _  -> (0, 0xffffffff)
+
+let record_opt :
+  u64 -> u32 -> bool -> bytes -> mut (vec span) -> (u64, u32) / state, diverge :=
+  | wanted at whole data table -> (
+    let start := match byte at data with
+      | 123 -> at
+      | _   -> solid at data;
+    match byte start data with
+      | 123 -> (
+        let from := match byte (start + 1) data with
+          | c when 32 < c -> start + 1
+          | _             -> solid (start + 1) data;
+        let (seen, end) := match byte from data with
+          | 125 -> (0, from + 1)
+          | _   -> scan_fields_opt true wanted 0 from data table;
+        match end with
+          | 0xffffffff -> (0, 0xffffffff)
+          | _ -> (
+            let next := solid end data;
+            match whole with
+              | true when next < slice.len data -> (0, 0xffffffff)
+              | _                               -> (seen, next)
+          )
+      )
+      | _   -> (0, 0xffffffff)
+  )
+
+let find_span : bytes -> u32 -> u64 -> bytes -> u64 -> ref (vec span) -> option span :=
+  | key k tag data seen table -> (
+    match seen & tag with
+      | 0 -> none
+      | _ when k < vec.len table -> (
+        let v  := table[k];
+        let lo := v.name;
+        let hi := v.stop;
+        match hi with
+          | _ when lo ≤ hi ∧ hi ≤ slice.len data -> (
+            match bytes_eq key data[lo..hi] with
+              | true  -> some v
+              | false -> none
+          )
+          | _                                    -> none
+      )
+      | _                        -> none
+  )
+
+let put_fast :
+  bool -> bytes -> u32 -> u64 -> bytes -> u64 -> ref (vec span) -> mut (vec u8) ->
+    () / alloc, fail oom, state :=
+  | raw key k tag data seen table page -> match find_span key k tag data seen table with
+    | none   -> put_bytes (str.bytes "null") page
+    | some v -> (
+      let lo := v.start;
+      let hi := v.end;
+      match raw with
+        | true
+          when (byte lo data = 34)
+            ∧ 0 < hi
+            ∧ lo + 1 ≤ hi - 1
+            ∧ hi - 1 ≤ slice.len data -> put_bytes data[lo + 1..hi - 1] page
+        | _ when lo ≤ hi ∧ hi ≤ slice.len data -> put_bytes data[lo..hi] page
+        | _                                    -> ()
+    )
+
+let put_fast_fields :
+  slice proj_key -> u32 -> u32 -> bytes -> u64 -> ref (vec span) -> mut (vec u8) ->
+    () / alloc, fail oom, state :=
+  | _ _ 0 _ _ _ _ -> ()
+  | pkeys idx left data seen table page when idx < slice.len pkeys -> (
+    let pk := ref pkeys[idx];
+    put_bytes (str.bytes (string.view pk.prefix)) page;
+    put_fast false (
+      str.bytes (string.view pk.name)
+    ) pk.slot_k pk.tag data seen table page;
+    put_fast_fields pkeys (idx + 1) (left - 1) data seen table page
+  )
+  | _ _ _ _ _ _ _ -> ()
+
+let render_fast :
+  ref mode -> ref plan -> u32 -> bytes -> u64 -> ref (vec span) -> mut (vec u8) ->
+    () / alloc, fail oom, fail string, state :=
+  | m p idx data seen table page when idx < vec.len p.fstages -> (
+    match ref p.fstages[idx] with
+      | f_path (k, sk, tag) -> (
+        put_fast m.raw (str.bytes (string.view k)) sk tag data seen table page;
+        put_byte 10 page
+      )
+      | f_proj (st, ct)     -> (
+        put_byte 123 page;
+        put_fast_fields (vec.view p.pkeys) st ct data seen table page;
+        put_bytes (end_object_bytes m.compact) page
+      )
+      | f_select (k, sk, tag, op, lim) -> (
+        let ord := match find_span (
+          str.bytes (string.view k)
+        ) sk tag data seen table with
+          | none   -> 0
+          | some v -> match byte v.start data with
+            | 34                 -> 2
+            | c when c - 48 < 10 -> order_int v.number (ref lim)
+            | _                  -> 0;
+        match accepts_op op ord with
+          | true  -> render_fast m p (idx + 1) data seen table page
+          | false -> ()
+      )
+  )
+  | _ _ _ _ _ _ _ -> fail_s "pipeline"
+
+let next_lf : u32 -> bytes -> u32 / diverge :=
+  | at data when at < slice.len data -> (
+    match data[at] with
+      | 10 -> at
+      | _  -> next_lf (at + 1) data
+  )
+  | at _ -> at
+
+let run_lines :
+  provider -> ref mode -> ref plan -> bool -> bytes -> u32 -> mut (vec span) ->
+    mut (vec u8) -> () / io, state, alloc, fail oom, fail string, diverge :=
+  | room m p try_fast data at table page when at < slice.len data -> (
+    let eol  := next_lf at data;
+    let next := match eol < slice.len data with
+      | true  -> eol + 1
+      | false -> eol;
+    let line := match eol with
+      | _ when at ≤ eol ∧ eol ≤ slice.len data -> data[at..eol]
+      | _                                      -> str.bytes "";
+    let _ := match try_fast with
+      | true  -> (
+        let (seen, next_pos) := record_opt p.wanted 0 true line table;
+        match next_pos with
+          | 0xffffffff -> (
+            match solid 0 line < slice.len line with
+              | false -> ()
+              | true  -> run_fallback_bytes room m p line page
+          )
+          | _ -> (
+            render_fast m p 0 line seen table page;
+            drain page
+          )
+      )
+      | false -> match solid 0 line < slice.len line with
+        | false -> ()
+        | true  -> run_fallback_bytes room m p line page;
+    run_lines room m p try_fast data next table page
+  )
+  | _ _ _ _ _ _ _ _ -> ()
+
+let run_document_checked :
+  provider -> ref mode -> ref plan -> bytes -> mut (vec span) -> mut (vec u8) ->
+    () / io, state, alloc, fail oom, fail string, diverge :=
+  | room m p data table page -> (
+    let doc := mut (
+      jdoc (
+        nodes := vec.empty_in room (),
+        elems := vec.empty_in room (),
+        pairs := vec.empty_in room ()
+      )
+    );
+    match with (attempt string) (parse_doc room data doc) with
+      | ok root -> run_dom m p 0 doc root page
+      | err _   -> run_lines room m p (¬p.is_each ∧ p.is_fast) data 0 table page
+  )
+
+let phase := (
+  | pending
+  | paused u32
+  | writing
+  | fallback
+)
+
+let items :
+  ref mode -> ref plan -> bytes -> u32 -> phase -> mut (vec span) -> mut (vec u8) ->
+    phase / io, state, alloc, fail oom, fail string, diverge :=
+  | m p data from status table page -> (
+    let (seen, next) := record_opt p.wanted from false data table;
+    match next with
+      | 0xffffffff -> fallback
+      | _ -> (
+        let progress := match status with
+          | paused _ -> status
+          | pending when 262144 ≤ vec.len page -> paused from
+          | _ -> (
+            render_fast m p 0 data seen table page;
+            match status with
+              | writing -> drain page
+              | _       -> ();
+            status
+          );
+        match byte next data with
+          | 93 -> (
+            match solid (next + 1) data with
+              | at when at = slice.len data -> progress
+              | _                           -> fallback
+          )
+          | 44 -> items m p data (next + 1) progress table page
+          | _  -> fallback
+      )
+  )
+
+let record_line_opt :
+  u64 -> u32 -> bytes -> mut (vec span) -> (u64, u32) / state, diverge :=
+  | wanted at data table -> match byte at data with
+    | 123 -> (
+      let from := match byte (at + 1) data with
+        | c when 32 < c -> at + 1
+        | _             -> line_end_ws (at + 1) data;
+      let (seen, end) := match byte from data with
+        | 125 -> (0, from + 1)
+        | _   -> scan_fields_opt false wanted 0 from data table;
+      match end with
+        | 0xffffffff -> (0, 0xffffffff)
+        | _ -> (
+          match byte end data with
+            | 10 -> (
+              match byte (end + 1) data with
+                | 123 -> (seen, end + 1)
+                | _   -> (seen, solid (end + 1) data)
+            )
+            | _  -> (
+              let eol := line_end_ws end data;
+              match byte eol data with
+                | 10 -> (seen, solid (eol + 1) data)
+                | _ when eol = slice.len data -> (seen, eol)
+                | _                           -> (0, 0xffffffff)
+            )
+        )
+    )
+    | _   -> (0, 0xffffffff)
+
 let ndjson_loop :
-  ref mode -> ref (list stage) -> u64 -> str -> u32 -> bool -> mut (vec span) ->
-    mut builder.builder -> () / io, state, alloc, fail oom, fail string, diverge :=
-  | m steps wanted s at first table page when at < str.len s -> (
-    match with (attempt string) (record_line wanted at s table) with
-      | ok (seen, next)  -> (
-        render m steps s seen table page;
+  provider -> ref mode -> ref plan -> bytes -> u32 -> bool -> mut (vec span) ->
+    mut (vec u8) -> () / io, state, alloc, fail oom, fail string, diverge :=
+  | room m p data at first table page when at < slice.len data -> (
+    let (seen, next) := record_line_opt p.wanted at data table;
+    match next with
+      | 0xffffffff when first -> (
+        vec.truncate 0 page;
+        run_document_checked room m p data table page
+      )
+      | 0xffffffff -> run_lines room m p true data at table page
+      | _ -> (
+        render_fast m p 0 data seen table page;
         drain page;
-        ndjson_loop m steps wanted s next false table page
+        ndjson_loop room m p data next false table page
       )
-      | err _ when first -> (
-        builder.clear page;
-        input m steps false wanted document table page () s
-      )
-      | err _ ->
-        text.lines (
-          input m steps true wanted json_line table page
-        ) () (piece at (str.len s) s)
   )
   | _ _ _ _ _ _ _ _ -> ()
 
 let execute :
-  ref mode -> ref (list stage) -> str -> mut (vec span) -> mut builder.builder ->
+  provider -> ref mode -> ref plan -> bytes -> mut (vec span) -> mut (vec u8) ->
     () / io, state, alloc, fail oom, fail string, diverge :=
-  | m steps s table page -> (
-    let data   := str.bytes s;
-    let at     := solid 0 data;
-    let wanted := stages_mask steps 0;
-    match steps with
-      | cons (each nil, rest) when simple rest ∧ decide_bool (byte at data = 91) -> (
-        match with (
-          attempt string
-        ) (items m rest wanted s (at + 1) pending table page) with
-          | ok (paused from) -> (
-            flush page;
-            let _ := items m rest wanted s from writing table page;
-            ()
-          )
-          | ok _  -> ()
-          | err _ -> (
-            builder.clear page;
-            input m steps (simple steps) wanted document table page () s
-          )
-      )
-      | _ when simple steps ∧ decide_bool (byte at data = 123) ->
-        ndjson_loop m steps wanted s at true table page
-      | _ -> input m steps (simple steps) wanted document table page () s
+  | room m p data table page -> (
+    let at := solid 0 data;
+    match decide_bool (at = slice.len data) with
+      | true  -> ()
+      | false -> match p.is_each ∧ p.is_fast ∧ decide_bool (byte at data = 91) with
+        | true  -> (
+          match items m p data (at + 1) pending table page with
+            | paused from -> (
+              flush page;
+              match items m p data from writing table page with
+                | fallback -> (
+                  vec.truncate 0 page;
+                  run_document_checked room m p data table page
+                )
+                | _        -> ()
+            )
+            | fallback    -> (
+              vec.truncate 0 page;
+              run_document_checked room m p data table page
+            )
+            | _           -> ()
+        )
+        | false ->
+          match (¬p.is_each) ∧ p.is_fast ∧ decide_bool (byte at data = 123) with
+            | true  -> ndjson_loop room m p data at true table page
+            | false -> run_document_checked room m p data table page
   )
 
 let process :
-  ref mode -> ref (list stage) -> str ->
+  provider -> ref mode -> ref plan -> bytes ->
     () / io, state, alloc, fail oom, fail string, diverge :=
-  | m steps s -> (
-    let room  := arena 4294967295;
-    let page  := mut (builder.empty_in room);
+  | room m p data -> (
+    let page  := mut (vec.empty_in room ());
     let table := mut (vec.empty_in room ());
     vec.grow 64 empty_span table;
     let outcome := with attempt string
-      execute m steps s table page;
+      execute room m p data table page;
     flush page;
     match outcome with
       | ok _        -> ()
@@ -743,40 +1756,50 @@ let process :
   )
 
 let file :
-  ref mode -> ref (list stage) -> ref string ->
+  ref mode -> ref plan -> ref string ->
     () / io, alloc, fail oom, fail string, fs.read, state, diverge :=
-  | m steps name -> match string.view name with
-    | "-" -> (
-      let room := arena 4294967295;
-      let data := mut (vec.empty_in room ());
-      match host.gather_input data with
-        | err cause -> fail (host.reason cause)
-        | ok _ -> match str.from_utf8 (vec.view data) with
-          | err _ -> fail "invalid UTF-8"
-          | ok s  -> process m steps s
-    )
-    | _   -> match fs.read_to_string name with
-      | err cause -> fail "${name}: ${host.reason cause}"
-      | ok source -> process m steps (string.view source)
+  | m p name -> (
+    let room := arena 4294967295;
+    let data := mut (vec.empty_in room ());
+    let res  := match string.view name with
+      | "-" -> (
+        match host.gather_input data with
+          | ok _      -> ok ()
+          | err cause -> err (host.reason cause)
+      )
+      | _   -> match fs.read_into name data with
+        | ok _      -> ok ()
+        | err cause -> err "${name}: ${host.reason cause}";
+    match res with
+      | err msg -> fail msg
+      | ok _    -> match valid_utf8 (vec.view data) with
+        | false -> fail_s "invalid UTF-8"
+        | true  -> process room m p (vec.view data)
+  )
 
 let files :
-  u32 -> ref mode -> ref (list stage) ->
+  u32 -> ref mode -> ref plan ->
     () / io, alloc, fail oom, fail string, fs.read, state, diverge :=
-  | i m steps -> match host.argument i with
+  | i m p -> match host.argument i with
     | none -> ()
     | some name -> (
-      file m steps name;
-      files (i + 1) m steps
+      file m p name;
+      files (i + 1) m p
     )
+
+let output_str : ref string -> () / io, fail string :=
+  | s -> match host.print s with
+    | ok _      -> ()
+    | err cause -> fail (host.reason cause)
 
 let cli :
   u32 -> bool -> bool ->
     () / io, alloc, fail oom, fail string, fs.read, state, diverge :=
   | i r c -> match host.argument i with
-    | none     -> fail "${usage}"
+    | none     -> fail_s "${usage}"
     | some arg -> match string.view arg with
-      | "--help"           -> output "${usage}\n"
-      | "-h"               -> output "${usage}\n"
+      | "--help"           -> output_str "${usage}\n"
+      | "-h"               -> output_str "${usage}\n"
       | "-r"               -> cli (i + 1) true c
       | "--raw-output"     -> cli (i + 1) true c
       | "-c"               -> cli (i + 1) r    true
@@ -784,12 +1807,12 @@ let cli :
       | "-rc"              -> cli (i + 1) true true
       | "-cr"              -> cli (i + 1) true true
       | s -> (
-        let steps := list.map compile (text.parts "|" s);
-        validate steps;
-        let m := mode (raw := r, compact := c);
+        let plan_room := arena 65536;
+        let p         := make_plan plan_room c s;
+        let m         := mode (raw := r, compact := c);
         match host.argument (i + 1) with
-          | none   -> file m steps "-"
-          | some _ -> files (i + 1) m steps
+          | none   -> file (ref m) (ref p) "-"
+          | some _ -> files (i + 1) (ref m) (ref p)
       )
 
 let main : () -> host.exit / io, alloc, fail oom, fs.read, state, diverge :=

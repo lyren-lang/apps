@@ -317,3 +317,23 @@ class JqTests(unittest.TestCase):
         ):
             with self.subTest(bad=bad):
                 self.assertEqual(self.invoke("-r", ".id", data=bad, success=False), b"")
+
+    def test_swar_string_boundaries_and_utf8_lanes(self):
+        # Cover every 8-byte SWAR lane offset (0..17) for closing quotes, escapes,
+        # control bytes, and multibyte UTF-8 bytes >= 0x80 alongside ASCII.
+        for pad in range(18):
+            val = b"a" * pad + b"Z"
+            row = b'{"skip":"' + b"k" * pad + b'","v":"' + val + b'"}\n'
+            self.assertEqual(self.invoke("-r", ".v", data=row), val + b"\n")
+            esc = b'{"v":"' + b"a" * pad + rb"\"ok" + b'"}\n'
+            self.assertEqual(self.invoke("-r", ".v", data=esc), b"a" * pad + b'"ok\n')
+            ctrl = b'{"v":"' + b"a" * pad + b"\x1f" + b'end"}\n'
+            self.assertEqual(self.invoke("-r", ".v", data=ctrl, success=False), b"")
+            utf8 = b"a" * pad + "日本語".encode() + b"b" * 9
+            row_u = b'{"v":"' + utf8 + b'"}\n'
+            self.assertEqual(self.invoke("-r", ".v", data=row_u), utf8 + b"\n")
+        # Exercise 64-byte SIMD UTF-8 validation across valid ASCII, multibyte, and bad tail.
+        long_ascii = b'{"v":"' + b"x" * 192 + b'"}\n'
+        self.assertEqual(self.invoke("-r", ".v", data=long_ascii), b"x" * 192 + b"\n")
+        bad_tail = b'{"v":"' + b"x" * 192 + b'\xff"}\n'
+        self.assertEqual(self.invoke("-r", ".v", data=bad_tail, success=False), b"")
