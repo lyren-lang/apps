@@ -131,6 +131,18 @@ class SortTests(unittest.TestCase):
         self.check_output(data, lines(sorted(rows)))
         self.check_output(data, lines(sorted(rows, reverse=True)), "-r")
 
+    def test_signed_count_table_boundaries(self):
+        for edge in (31, 32):
+            with self.subTest(edge=edge):
+                values = [0, -32, edge, -1, 1, -32, edge, 0]
+                records = [str(n).encode() for n in values]
+                data = lines(records)
+                self.check_output(data, lines(sorted(set(records))), "-u")
+                self.check_output(data, lines(sorted(records, reverse=True)), "-r")
+                self.check_output(
+                    data, lines(str(n).encode() for n in sorted(values)), "-n"
+                )
+
     def test_dense_integers(self):
         rng = random.Random(17)
         for offset in (-999999999, -11, 0, 999999976):

@@ -1,11 +1,12 @@
 let env.std.(
   cmp.(ordering, equal, less, greater, words),
-  fs, host,
+  fs, host, num.u32,
   host.(exit, failure, success),
   vec,
 )
 
 let env.core.(
+  arith.(saturating),
   array.(array, slice, vec),
   bool.(bool, decide_bool, false, true),
   effect.(attempt, diverge, fail, state),
@@ -168,15 +169,11 @@ let frequencies :
         when start < slice.len data
           ∧ start < end
           ∧ (48 < data[start] ∨ decide_bool (end = i + 1)) -> (
-            let key := match data[i] with
-              | 45 -> 2147483648 - n
-              | _  -> 2147483648 + n;
-            let lo := match key < low with
-              | true  -> key
-              | false -> low;
-            let hi := match high < key with
-              | true  -> key
-              | false -> high;
+            // Reuse the sign width to avoid branching on the same byte twice.
+            let sign := 1 - 2 * (start - i);
+            let key  := 2147483648 + n * sign;
+            let lo   := u32.least    low  key;
+            let hi   := u32.greatest high key;
             match hi - lo with
               | width when mask < width -> (0, 0)
               | _ -> (
@@ -190,12 +187,21 @@ let frequencies :
   )
   | _ _ low high _ _ -> (low, high)
 
+let initialise :
+  u32 -> slice row -> mut (vec row) -> () / alloc, fail oom, state, diverge :=
+  | 0 _ _ -> ()
+  | n chunk xs -> match vec.append chunk xs with
+    | ok _  -> initialise (n - 1) chunk xs
+    | err _ -> fail (oom ())
+
 let sort : u32 -> bytes -> exit / alloc, fail oom, fail bounds, io, state, diverge :=
   | flags data -> (
     let table := arena 8388608;
     let bins  := mut (vec.empty_in table ());
     let size  := capacity (slice.len data) 64;
-    vec.grow size (| _ -> row (start := 0, stop := 0, key := 0)) bins;
+    let r     := row (start := 0, stop := 0, key := 0);
+    let zeros := [r, r, r, r, r, r, r, r];
+    initialise (size >> 3) zeros[0..8] bins;
     let (low, high) := frequencies data 0 4294967295 0 (size - 1) bins;
     let output := mut (vec.empty_in desk ());
     match high with
@@ -213,20 +219,16 @@ let sort : u32 -> bytes -> exit / alloc, fail oom, fail bounds, io, state, diver
           )
           | _ -> (
             let table := vec.view bins;
-            let neg   := distance 2147483648 high;
-            let pos   := distance low 2147483648;
-            distinct table neg (distance 2147483648 low) 4294967295 1 10 rows;
+            let neg   := saturating.sub 2147483648 high;
+            let pos   := saturating.sub low 2147483648;
+            distinct table neg (saturating.sub 2147483648 low) 4294967295 1 10 rows;
             match high < 2147483648 with
               | true  -> ()
-              | false -> distinct table pos (distance high 2147483648) 1 0 10 rows
+              | false -> distinct table pos (saturating.sub high 2147483648) 1 0 10 rows
           );
         emit data flags (0 < high) (vec.view rows) 0 (vec.len rows) output
       )
   )
-
-let distance : u32 -> u32 -> u32 :=
-  | a b when b < a -> a - b
-  | _ _            -> 0
 
 // Prune a decimal subtree when none of its prefix intervals meet the range.
 let reachable : u32 -> u32 -> u32 -> u32 -> bool / diverge :=
@@ -421,12 +423,10 @@ let common :
     u32 / fail bounds, diverge :=
   | data base depth limit i hi rows when i < hi ∧ depth < limit -> (
     let item := rows[i];
-    let stop := match item.stop - item.start with
-      | length when length < limit -> length
-      | _                          -> limit;
-    let a := data[base + depth];
-    let b := data[item.start + depth];
-    let n := match depth < stop ∧ decide_bool (a = b) with
+    let stop := u32.least (item.stop - item.start) limit;
+    let a    := data[base + depth];
+    let b    := data[item.start + depth];
+    let n    := match depth < stop ∧ decide_bool (a = b) with
       | true  -> shared data base item.start (depth + 1) stop
       | false -> depth;
     common data base depth n (i + 1) hi rows

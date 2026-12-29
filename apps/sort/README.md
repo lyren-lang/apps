@@ -45,8 +45,10 @@ both fit below the saturation limit. Numeric order follows the table keys.
 Lexical order visits decimal prefixes before their extensions, first for
 negative magnitudes and then for non-negative values. It skips branches
 that cannot intersect the observed range and repeats each slice as needed.
-The table uses 64 to 262,144 slots according to input size. If the key
-range exceeds the table or a record needs decimal or tie handling, the
+The table uses 64 to 262,144 slots according to input size. It starts with
+empty slots in blocks of eight. The sign occupies zero or one byte, so
+that width also gives the sign of the numeric key without a second test.
+If the key range exceeds the table or a record needs decimal or tie handling, the
 whole input goes through the general sort. For numeric order it uses a
 saturating integer prefix and compares decimals exactly for ties.
 
