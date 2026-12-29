@@ -17,7 +17,8 @@ beginning with a dash. A single dash reads standard input.
 
 For unified output, ldiff indexes line starts in the old text and checks
 unchanged runs against the new text in blocks of up to eight lines.
-It stores offsets in the new text only for insertion runs.
+For each edit, it records the starting byte offset in the new text, even
+for a deletion. Each inserted line adds its end offset.
 
 A Bloom filter records which old lines may be present. A separate filter
 tracks possible repeats once the first one is seen. Each filter has up to
