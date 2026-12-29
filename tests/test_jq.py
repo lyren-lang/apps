@@ -203,6 +203,17 @@ class JqTests(unittest.TestCase):
             bad = b'{"x":1,' + control + b'"y":2}'
             self.assertEqual(self.invoke(".x", data=bad, success=False), b"")
 
+    def test_resume_after_large_array_item(self):
+        first = b"x" * (1 << 20)
+        second = b"y" * (1 << 20)
+        data = b'[{"x":"' + first + b'"},{"x":"' + second + b'"}]'
+        self.assertEqual(
+            self.invoke("-r", ".[] | .x", data=data), first + b"\n" + second + b"\n"
+        )
+        self.assertEqual(
+            self.invoke("-r", ".[] | .x", data=data + b"!", success=False), b""
+        )
+
     def test_projection_flushes_only_complete_objects(self):
         records = b'{"x":1}\n' * 8193 + b"null\n{}\nfalse\n"
         expected = b'{"x":1}\n' * 8193 + b'{"x":null}\n' * 2
@@ -237,3 +248,39 @@ class JqTests(unittest.TestCase):
             with self.subTest(number=number):
                 data = b'{"x":' + number + b',"ignore":true}'
                 self.assertEqual(self.invoke(".x", data=data), number + b"\n")
+
+    def test_reused_fields_and_fallback_boundary(self):
+        data = b'{"abcde":1}\n{}\n{"axcye":2}\n{"abcde":"a\\tb"}\n'
+        self.assertEqual(
+            self.invoke("-r", ".abcde", data=data), b"1\nnull\nnull\na\tb\n"
+        )
+        self.assertEqual(self.invoke(".x", data=b'\n{\n"x":1\n}'), b"1\n")
+        for tail in (b'{"x":2}{}', b'{"y":0,"y":1}', b'{\n"x":2\n}'):
+            with self.subTest(tail=tail):
+                self.assertEqual(
+                    self.invoke(".x", data=b'{"x":1}\n' + tail, success=False), b"1\n"
+                )
+
+    def test_array_output_waits_for_the_entire_document(self):
+        prefix = b"[" + b'{"x":123456},' * 10000
+        for tail in (b"]", b"{}", b"{}]x", b'{"a":1,"a":2}]'):
+            with self.subTest(tail=tail):
+                self.assertEqual(
+                    self.invoke(".[] | .x", data=prefix + tail, success=False), b""
+                )
+
+    def test_resume_output_after_validating_an_array(self):
+        data = b" \t[\n" + b' {"x":"ab"} ,\r\n' * 30000 + b'{"x":"last"}\n] \t\n'
+        self.assertEqual(
+            self.invoke("-r", ".[] | .x", data=data), b"ab\n" * 30000 + b"last\n"
+        )
+        data = b"[" + b'{"x":123456},' * 10000 + b'{"x":"a\\tb"}]'
+        self.assertEqual(
+            self.invoke("-r", ".[] | .x", data=data), b"123456\n" * 10000 + b"a\tb\n"
+        )
+
+    def test_alternate_decoders_on_adjacent_lines(self):
+        rows = b'{"x":0}\n{"x":"a\\tb"}\r\n{}\n{"x":-1}\n{"x":"done"}\n'
+        self.assertEqual(
+            self.invoke("-r", ".x", data=rows), b"0\na\tb\nnull\n-1\ndone\n"
+        )
