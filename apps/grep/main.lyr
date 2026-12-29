@@ -134,14 +134,14 @@ let stdin :
 let read_file :
   bool -> matcher -> mut regex -> mut (vec u8) -> mut builder.builder -> ref string ->
     ref fs.handle ->
-    result u32 io_error / alloc, fail oom, fs.read, io, state, diverge :=
+    result u64 io_error / alloc, fail oom, fs.read, io, state, diverge :=
   | count search re s out prefix file -> (
     vec.truncate 0 s;
     lines count search re prefix (fs.read_from file) 0 0 s out
   )
 
 let flush :
-  result u32 io_error -> mut builder.builder -> result u32 io_error / io, state :=
+  result u64 io_error -> mut builder.builder -> result u64 io_error / io, state :=
   | result out when builder.is_empty out -> result
   | result out -> (
     let status := write_output (str.bytes (builder.view out));
@@ -152,8 +152,8 @@ let flush :
   )
 
 let emit :
-  str -> str -> u32 -> mut builder.builder ->
-    result u32 io_error / alloc, fail oom, io, state :=
+  str -> str -> u64 -> mut builder.builder ->
+    result u64 io_error / alloc, fail oom, io, state :=
   | prefix line n out when 65536 ≤ str.len line ∨ 65536 ≤ str.len prefix -> (
     match flush (ok n) out with
       | err cause -> err cause
@@ -170,7 +170,7 @@ let emit :
       | _                -> ok n
   )
 
-let finish : bool -> ref string -> ref string -> result u32 io_error -> exit / io :=
+let finish : bool -> ref string -> ref string -> result u64 io_error -> exit / io :=
   | _ _ name (err cause) -> error "${name}: ${reason cause}"
   | _ _ _ (ok 0)         -> failure 1
   | true prefix _ (ok n) -> (
@@ -210,21 +210,30 @@ let retain : u32 -> u32 -> mut (vec u8) -> () / state :=
 
 let lines :
   bool -> matcher -> mut regex -> ref string ->
-    (u32 -> mut (vec u8) -> result u32 io_error / (alloc, fail oom, state, e)) -> u32 ->
+    (u32 -> mut (vec u8) -> result u32 io_error / (alloc, fail oom, state, e)) -> u64 ->
     u32 -> mut (vec u8) -> mut builder.builder ->
-    result u32 io_error / (alloc, fail oom, io, state, diverge, e) :=
+    result u64 io_error / (alloc, fail oom, io, state, diverge, e) :=
   | count search re prefix more n kept s out -> match more 65536 s with
-    | err cause          -> flush (err cause) out
-    | ok 0 when kept = 0 -> flush (ok  n)     out
+    | err cause          -> err cause
+    | ok 0 when kept = 0 -> ok n
     | ok 0 -> (
       let result := step count search re prefix n (vec.view s) out;
       flush result out
     )
     | ok _ -> (
-      let stop  := line_start (vec.view s) (vec.len s) kept;
-      let chunk := part 0 stop (vec.view s);
-      match matches count search re prefix n 0 chunk out with
-        | err cause -> flush (err cause) out
+      let stop   := line_start (vec.view s) (vec.len s) kept;
+      let chunk  := part 0 stop (vec.view s);
+      let result := match with (
+        attempt oom
+      ) (matches count search re prefix n 0 chunk out) with
+        | err cause -> (
+          let _ := flush (ok n) out;
+          fail cause
+        )
+        | ok result -> result;
+      // A producer may wait for a match before sending the next block.
+      match flush result out with
+        | err cause -> err cause
         | ok next   -> (
           let rest := vec.len s - stop;
           retain stop 0 s;
@@ -250,8 +259,8 @@ let line_end : bytes -> u32 -> u32 :=
   | b _ -> slice.len b
 
 let matches :
-  bool -> matcher -> mut regex -> ref string -> u32 -> u32 -> bytes ->
-    mut builder.builder -> result u32 io_error / alloc, fail oom, io, state, diverge :=
+  bool -> matcher -> mut regex -> ref string -> u64 -> u32 -> bytes ->
+    mut builder.builder -> result u64 io_error / alloc, fail oom, io, state, diverge :=
   | count search re prefix n at data out -> (
     let found := match search with
       | exact needle -> candidate (str.bytes needle) at data
@@ -283,8 +292,8 @@ let candidate : bytes -> u32 -> bytes -> u32 / diverge :=
   | _ at _ -> at
 
 let step :
-  bool -> matcher -> mut regex -> ref string -> u32 -> bytes -> mut builder.builder ->
-    result u32 io_error / alloc, fail oom, io, state, diverge :=
+  bool -> matcher -> mut regex -> ref string -> u64 -> bytes -> mut builder.builder ->
+    result u64 io_error / alloc, fail oom, io, state, diverge :=
   | count search re prefix n data out -> match validated data with
     | err cause -> err cause
     | ok line   -> (

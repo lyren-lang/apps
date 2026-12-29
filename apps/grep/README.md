@@ -32,9 +32,10 @@ Directory searches prefix output with the path and a colon, in filesystem
 order. They include hidden files, apply no ignore rules and skip symlinks
 and special files. An explicit path must be a regular file or directory.
 Invalid UTF-8 is an error. Input is streamed with a reusable scanner.
-The scanner and compiled expression share a 64 MiB arena. Matching lines
-are written in batches of about 64 KiB per file. A longer line goes
-directly to the output after earlier matches have been written. Runtime
+The scanner and compiled expression share a 64 MiB arena. Match counts
+use 64 bits. Matching lines are written before each new read or when
+the batch reaches 64 KiB. A longer line goes directly to the output
+after earlier matches have been written. Runtime
 text storage and stack limits also apply to large outputs and deep trees.
 
 Exit status is 0 for a match, 1 for no match and 2 for usage, pattern or

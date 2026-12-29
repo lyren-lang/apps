@@ -1,4 +1,5 @@
 import os
+import select
 import subprocess
 import tempfile
 import unittest
@@ -101,6 +102,28 @@ class GrepTests(unittest.TestCase):
                 data = line + b"none\naz\n"
                 self.assertEqual(self.search("az", data=data), line + b"az\n")
                 self.search("-c", "Q", data=b"x" * offset + b"\xff\n12345678", status=2)
+
+    def test_match_before_next_read(self):
+        with subprocess.Popen(
+            [GREP, "-F", "hit"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        ) as process:
+            process.stdin.write(b"hit\n")
+            process.stdin.flush()
+            ready, _, _ = select.select([process.stdout], [], [], 5)
+            output, errors = process.communicate(timeout=10)
+            self.assertTrue(ready)
+            self.assertEqual((process.returncode, output, errors), (0, b"hit\n", b""))
+
+    def test_output_before_oversized_record(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "records"
+            with path.open("wb") as data:
+                data.write(b"hit\n")
+                data.truncate(65 * 1024 * 1024)
+            self.assertEqual(self.search("-F", "hit", path, status=2), b"hit\n")
 
     def test_write_error(self):
         with open(os.devnull, "rb") as read_only:
