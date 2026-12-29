@@ -136,6 +136,16 @@ class SedTests(unittest.TestCase):
         self.check_output(["s/ab/X/"], data, b"a\nb\n\nXab\nX")
         self.check_output(["/ab/p"], data, b"a\nb\n\nabab\nabab\nab\nab")
 
+    def test_long_literals_across_successive_blocks(self):
+        prefix = "x" * 63
+        hit = prefix.encode() + b"q\n"
+        miss = prefix.encode() + b"\nq\n"
+        data = (miss + hit) * 1100 + hit[:-1]
+        self.check_output(["-n", f"/{prefix}q/p"], data, hit * 1100 + hit[:-1])
+        self.check_output([f"/{prefix}q/d"], data, miss * 1100)
+        self.check_output([f"s/{prefix}\nq/Y/g"], data, data)
+        self.check_output(["-e", f"s/{prefix}q/X/g", "-e", "/X/d"], data, miss * 1100)
+
     def test_commands_see_the_latest_line(self):
         args = [
             "-n",

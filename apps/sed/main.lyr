@@ -53,12 +53,10 @@ let part : bytes -> u32 -> u32 -> string :=
 let half : u8 -> u8 -> u8 -> u8 -> u32 :=
   | a b c d -> (u32 a | (u32 b << 8) | (u32 c << 16) | (u32 d << 24))
 
-let next_byte : bytes -> u32 -> u8 -> u32 :=
+let next_byte : bytes -> u32 -> u8 -> u32 / diverge :=
   | data i mark when i < slice.len data ∧ (data[i] = mark) -> i
   | data i mark when i < slice.len data ->
-    locate (slice.len data - i) data[i..slice.len data] i (
-      u64 mark * 0x0101010101010101
-    )
+    locate data[i..slice.len data] i (u64 mark * 0x0101010101010101)
   | data _ _ -> slice.len data
 
 // In little-endian order a borrow may mark a later byte as well,
@@ -76,8 +74,8 @@ let index_of : u64 -> u32 :=
     u32 (((first * 0x0001020304050607) >> 56) & 7)
   )
 
-let locate : u32 -> bytes -> u32 -> u64 -> u32 :=
-  | left data i pattern when 15 < left ∧ 15 < slice.len data -> (
+let locate : bytes -> u32 -> u64 -> u32 / diverge :=
+  | data i pattern when 15 < slice.len data -> (
     match marked pattern (half data[0] data[1] data[2] data[3]) (
       half data[4] data[5] data[6] data[7]
     ) with
@@ -85,12 +83,12 @@ let locate : u32 -> bytes -> u32 -> u64 -> u32 :=
         match marked pattern (half data[8] data[9] data[10] data[11]) (
           half data[12] data[13] data[14] data[15]
         ) with
-          | 0    -> locate (left - 16) data[16..slice.len data] (i + 16) pattern
+          | 0    -> locate data[16..slice.len data] (i + 16) pattern
           | mask -> i + 8 + index_of mask
       )
       | mask -> i + index_of mask
   )
-  | _ data i pattern -> i + short data 0 (u8 (pattern & 255))
+  | data i pattern -> i + short data 0 (u8 (pattern & 255))
 
 let short : bytes -> u32 -> u8 -> u32 :=
   | data i mark when i < slice.len data ∧ ¬(data[i] = mark) -> short data (i + 1) mark
@@ -121,7 +119,7 @@ let literal : bytes -> u32 -> bool -> bool :=
   )
   | _ _ _ -> true
 
-let compile : bytes -> bool -> result pattern string :=
+let compile : bytes -> bool -> result pattern string / diverge :=
   | data extended -> (
     let n := slice.len data;
     let i := next_byte data 0 40;
@@ -407,6 +405,7 @@ let buffers := (
   line   : vec u8,
   spare  : vec u8,
   out    : output,
+  bulk   : bool,
   number : u32
 )
 
@@ -472,7 +471,7 @@ let filter_lines :
   )
 
 let within_line : bytes -> bool :=
-  | key -> decide_bool ((0 < slice.len key) ∧ (next_byte key 0 10 = slice.len key))
+  | key -> decide_bool ((0 < slice.len key) ∧ (short key 0 10 = slice.len key))
 
 let independent : ref command -> bool -> bool :=
   | cmd quiet when cmd.first = 0 -> (
@@ -495,33 +494,30 @@ let independent : ref command -> bool -> bool :=
 let block :
   bytes -> ref (vec command) -> bool -> mut buffers ->
     () / alloc, fail oom, state, diverge :=
-  | data cmds quiet buf
-    when (0 < vec.len cmds)
-      ∧ (vec.len cmds = 1)
-      ∧ (independent cmds[0] quiet = true) -> (
-        let last := line_start data (slice.len data);
-        match last with
-          | 0 -> chunk data 0 cmds quiet buf
-          | _ -> (
-            let first := match vec.len buf.line with
-              | 0 -> 0
-              | _ -> next_byte data 0 10 + 1;
-            chunk (span data 0 first) 0 cmds quiet buf;
-            let lines := span data first last;
-            let _     := match cmds[0].op with
-              | 115 -> (
-                let key := str.bytes (string.view cmds[0].needle.prefix);
-                match replace cmds[0] lines key 0 0 buf.out.data with
-                  | true  -> ()
-                  | false -> put lines buf.out.data
-              )
-              | _   -> (
-                let key := str.bytes (string.view cmds[0].address);
-                filter_lines lines 0 key quiet buf.out.data
-              );
-            chunk data last cmds quiet buf
+  | data cmds quiet buf when 0 < vec.len cmds ∧ (buf.bulk = true) -> (
+    let last := line_start data (slice.len data);
+    match last with
+      | 0 -> chunk data 0 cmds quiet buf
+      | _ -> (
+        let first := match vec.len buf.line with
+          | 0 -> 0
+          | _ -> next_byte data 0 10 + 1;
+        chunk (span data 0 first) 0 cmds quiet buf;
+        let lines := span data first last;
+        let _     := match cmds[0].op with
+          | 115 -> (
+            let key := str.bytes (string.view cmds[0].needle.prefix);
+            match replace cmds[0] lines key 0 0 buf.out.data with
+              | true  -> ()
+              | false -> put lines buf.out.data
           )
+          | _   -> (
+            let key := str.bytes (string.view cmds[0].address);
+            filter_lines lines 0 key quiet buf.out.data
+          );
+        chunk data last cmds quiet buf
       )
+  )
   | data cmds quiet buf -> chunk data 0 cmds quiet buf
 
 let flush : mut output -> result () io_error / io, state :=
@@ -563,9 +559,12 @@ let stream :
     let data := mut (vec.empty_in desk ());
     let buf  := mut (
       buffers (
-        line   := vec.empty_in desk (),
-        spare  := vec.empty_in desk (),
-        out    := output (data := vec.empty_in desk (), pending := false),
+        line  := vec.empty_in desk (),
+        spare := vec.empty_in desk (),
+        out   := output (data := vec.empty_in desk (), pending := false),
+        bulk  := match vec.len cmds with
+          | n when 0 < vec.len cmds ∧ (n = 1) -> independent cmds[0] quiet
+          | _                                 -> false,
         number := 1
       )
     );

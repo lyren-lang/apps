@@ -29,10 +29,11 @@ commands within one script, in-place editing and multiple input files.
 Unsupported scripts and input errors return status 2. LF separates lines.
 Other bytes are preserved, including CR and an unterminated final line.
 
-Input arrives in 64 KiB blocks. A single global literal substitution,
-literal deletion or quiet literal print can search all the complete lines in
-a block together. The scanner examines eight bytes at a time for the first
-byte of a literal or the next LF. To locate the start of a matching line it
+Input arrives in 64 KiB blocks. The editor checks once per stream whether
+a single global literal substitution, literal deletion or quiet literal
+print can search all the complete lines in a block together. The remaining
+slice determines how many pairs of eight-byte words the scanner can inspect
+before it switches to individual bytes. To find the start of a matching line it
 skips LF-free words backwards, then checks the last word byte by byte.
 The editor reads complete lines directly
 from the input block until the first successful substitution. Two reusable
