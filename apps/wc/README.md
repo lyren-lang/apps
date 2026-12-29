@@ -30,3 +30,8 @@ The line and word counters scan four groups of eight bytes at a time. Each
 byte contributes at most one hit, so adding the four groups before summing
 their hits cannot carry into a neighbouring byte. The last byte's word
 state passes to the next group, the short tail and the next read.
+
+For line counts, XOR with LF maps a match to zero. On an ASCII block
+adding 127 to each byte sets its high bit exactly when it was non-zero.
+If any byte has its high bit set, the counter masks it before adding,
+then restores that bit so high bytes still count as non-matches.
