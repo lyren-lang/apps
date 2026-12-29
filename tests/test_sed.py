@@ -218,6 +218,14 @@ class SedTests(unittest.TestCase):
             data,
             b"".join(ln for ln in lines if b"ERROR" in ln),
         )
+        # Span multiple 64 KiB read chunks and cross the 128 KiB output flush threshold.
+        big = b"INFO alpha\nERROR beta\nDEBUG gamma\n" * 6000
+        self.check_output(["s/ERROR/FATAL/g"], big, big.replace(b"ERROR", b"FATAL"))
+        self.check_output(
+            ["-n", "/ERROR/p"],
+            big,
+            b"ERROR beta\n" * 6000,
+        )
 
     def test_invalid_input(self):
         cases = [

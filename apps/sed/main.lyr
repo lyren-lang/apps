@@ -855,9 +855,11 @@ let read_chunks :
     | ok _ -> (
       block (vec.view data) cmds quiet buf;
       vec.truncate 0 data;
-      match flush buf.out with
-        | err cause -> err cause
-        | ok _      -> read_chunks more cmds quiet data buf
+      match 131072 ≤ vec.len buf.out.data with
+        | false -> read_chunks more cmds quiet data buf
+        | true  -> match flush buf.out with
+          | err cause -> err cause
+          | ok _      -> read_chunks more cmds quiet data buf
     )
 
 let stream :
