@@ -91,6 +91,21 @@ class AwkTests(unittest.TestCase):
             self.assertEqual(result.returncode, 2)
             self.assertEqual(result.stdout, b"")
 
+    def test_literal_fields_respect_line_feeds_and_the_last_byte(self):
+        rows = [b"x" * n + b"|" + b"y" * (n % 5) + b"|7" for n in range(40)]
+        self.check_output(b"7\n" * 40, "-F|", "{print $3}", data=b"\n".join(rows))
+        for tail in (b"", b"\n", b"\nx", b"\n|", b"\nx|"):
+            with self.subTest(tail=tail):
+                self.check_output(
+                    b"280\n",
+                    "-F|",
+                    "{s+=$3} END{print s}",
+                    data=b"\n".join(rows) + tail,
+                )
+        self.check_output(
+            b"0\n", "-F", "\n", "{s+=$2} END{print s}", data=b"5\n8\n13\n21\n"
+        )
+
     def test_integer_prefixes(self):
         self.check_output(
             b"-7\n0\n0\n42\n",

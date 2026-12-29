@@ -256,18 +256,13 @@ let actions : bytes -> u32 -> list condition -> program / fail problem, diverge 
       )
   )
 
-let literal_field : bytes -> u32 -> u8 -> u32 -> u32 -> bytes / diverge :=
-  | b i sep n start when i < slice.len b   -> (
+let literal_end : bytes -> u32 -> u8 -> u32 :=
+  | b i sep when i < slice.len b -> (
     match b[i] with
-      | c when c = sep -> (
-        match n with
-          | 1 when start ≤ i ∧ i ≤ slice.len b -> b[start..i]
-          | _ -> literal_field b (i + 1) sep (n - 1) (i + 1)
-      )
-      | _              -> literal_field b (i + 1) sep n start
+      | c when c = sep -> i
+      | _              -> literal_end b (i + 1) sep
   )
-  | b _ _ 1 start when start ≤ slice.len b -> b[start..slice.len b]
-  | _ _ _ _ _ -> str.bytes ""
+  | _ i _ -> i
 
 let word_end : bytes -> u32 -> u32 :=
   | b i when i < slice.len b -> (
@@ -289,7 +284,13 @@ let field : bytes -> u32 -> u8 -> u32 -> bytes / diverge :=
       | _                              -> str.bytes ""
   )
   | _ _ 32 _  -> str.bytes ""
-  | b i sep n -> literal_field b i sep n i
+  | b i sep n -> (
+    let start := seek b i sep n;
+    let end   := literal_end b start sep;
+    match end with
+      | _ when start ≤ end ∧ end ≤ slice.len b -> b[start..end]
+      | _                                      -> str.bytes ""
+  )
 
 let integer : bytes -> i64 / fail problem, diverge :=
   | b -> (
@@ -409,13 +410,19 @@ let rows :
 
 let seek : bytes -> u32 -> u8 -> u32 -> u32 / diverge :=
   | _ i _ 1 -> i
-  | b i sep n when i < slice.len b -> (
+  | b i sep n when i < slice.len b ∧ i + 1 < slice.len b -> (
     match b[i] with
       | 10             -> i
       | c when c = sep -> seek b (i + 1) sep (n - 1)
-      | _              -> seek b (i + 1) sep n
+      | _ -> (
+        match b[i + 1] with
+          | 10             -> i + 1
+          | c when c = sep -> seek b (i + 2) sep (n - 1)
+          | _              -> seek b (i + 2) sep n
+      )
   )
-  | _ i _ _ -> i
+  // With at most one byte left, the next field can only start at the record end.
+  | b i _ _ -> line_end b i
 
 let column_number : bytes -> u32 -> u8 -> (i64, u32) / fail problem, diverge :=
   | b i sep when i < slice.len b -> (
