@@ -70,6 +70,34 @@ class DiffTests(unittest.TestCase):
             b"--- a\n+++ b\n@@ -1,3 +1,3 @@\n+b\n a\n b\n-a\n",
         )
 
+    def test_repeated_deletions_and_insertions_around_equal_blocks(self):
+        block = b"same\n" * 8
+        (self.root / "a").write_bytes(block + b"old\nold\n" + block + b"end\n")
+        (self.root / "b").write_bytes(block + b"first\n" + block + b"next\nend\n")
+        self.assertEqual(
+            self.invoke("-U", "0", "a", "b"),
+            b"--- a\n+++ b\n@@ -9,2 +9 @@\n-old\n-old\n+first\n"
+            b"@@ -18,0 +18 @@\n+next\n",
+        )
+
+    def test_sparse_replacements_in_short_lines(self):
+        rows = [f"a{i}\n" for i in range(50_000)]
+        (self.root / "a").write_text("".join(rows))
+        expected = ["--- a\n+++ b\n"]
+        for i in range(0, len(rows), 100):
+            rows[i] = f"b{i}\n"
+            expected.append(f"@@ -{i + 1} +{i + 1} @@\n-a{i}\n+b{i}\n")
+        (self.root / "b").write_text("".join(rows))
+        self.assertEqual(self.invoke("-U", "0", "a", "b"), "".join(expected).encode())
+
+    def test_unterminated_line_is_not_a_prefix_match(self):
+        block = b"same\n" * 16
+        (self.root / "a").write_bytes(block + b"end")
+        self.assertEqual(
+            self.invoke("-U", "0", "a", "-", data=block + b"ending\n"),
+            b"--- a\n+++ -\n@@ -17 +17 @@\n-end\n\\ No newline at end of file\n+ending\n",
+        )
+
     def test_line_breaks_at_each_byte_of_a_word(self):
         for width in range(25):
             line = b"x" * width + b"\n"
