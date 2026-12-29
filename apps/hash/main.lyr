@@ -43,30 +43,49 @@ let schedule : bytes -> u32 -> u32 -> mut (array u32 64) -> () / state, diverge 
   )
   | _ _ _ _ -> ()
 
+let sigma0 : u32 -> u32 :=
+  | x -> rotate 7 x ^ rotate 18 x ^ (x >> 3)
+
+let sigma1 : u32 -> u32 :=
+  | x -> rotate 17 x ^ rotate 19 x ^ (x >> 10)
+
 let expand : u32 -> mut (array u32 64) -> () / state, diverge :=
-  | i w when 16 ≤ i ∧ i < 64 -> (
-    let x := w[i - 15];
-    let y := w[i - 2];
-    let s := rotate 7  x ^ rotate 18 x ^ (x >> 3);
-    let t := rotate 17 y ^ rotate 19 y ^ (y >> 10);
-    w[i] := w[i - 16] + s + w[i - 7] + t;
-    expand (i + 1) w
+  | i w when 16 ≤ i ∧ i < 63 -> (
+    w[i] := w[i - 16] + sigma0 w[i - 15] + w[i - 7] + sigma1 w[i - 2];
+    w[i + 1] := w[i - 15] + sigma0 w[i - 14] + w[i - 6] + sigma1 w[i - 1];
+    expand (i + 2) w
   )
   | _ _ -> ()
+
+let temp1 : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f g h word -> (
+    let choose := g ^ (e & (f ^ g));
+    (h + word) + (choose + (rotate 6 e ^ rotate 11 e ^ rotate 25 e))
+  )
+
+let temp2 : u32 -> u32 -> u32 -> u32 :=
+  | a b c -> (
+    let majority := (a & b) ^ (c & (a ^ b));
+    (rotate 2 a ^ rotate 13 a ^ rotate 22 a) + majority
+  )
 
 let rounds :
   u32 -> ref (array u32 64) -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
     mut (array u32 8) -> () / state, diverge :=
-  | i w a b c d e f g h sum when i < 64 -> (
-    let choose   := g ^ (e & (f ^ g));
-    let majority := (a & b) ^ (c & (a ^ b));
-    let t        := h
-      + (rotate 6 e ^ rotate 11 e ^ rotate 25 e)
-      + choose
-      + constants[i]
-      + w[i];
-    let u := (rotate 2 a ^ rotate 13 a ^ rotate 22 a) + majority;
-    rounds (i + 1) w (t + u) a b c (d + t) e f g sum
+  | i w a b c d e f g h sum when i < 61 -> (
+    let t0 := temp1 e f g h (constants[i] + w[i]);
+    let a0 := t0 + temp2 a b c;
+    let e0 := d + t0;
+    let t1 := temp1 e0 e f g (constants[i + 1] + w[i + 1]);
+    let a1 := t1 + temp2 a0 a b;
+    let e1 := c + t1;
+    let t2 := temp1 e1 e0 e f (constants[i + 2] + w[i + 2]);
+    let a2 := t2 + temp2 a1 a0 a;
+    let e2 := b + t2;
+    let t3 := temp1 e2 e1 e0 e (constants[i + 3] + w[i + 3]);
+    let a3 := t3 + temp2 a2 a1 a0;
+    let e3 := a + t3;
+    rounds (i + 4) w a3 a2 a1 a0 e3 e2 e1 e0 sum
   )
   | _ _ a b c d e f g h sum -> (
     sum[0] := sum[0] + a;
@@ -163,76 +182,64 @@ let order : array u32 112 := [
   8, 6, 14, 10, 2, 12, 3, 4, 7, 13
 ]
 
-let mix : mut (array u32 16) -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> () / state :=
-  | v a b c d x y -> (
-    let i := a & 15;
-    let j := b & 15;
-    let k := c & 15;
-    let l := d & 15;
-    let p := v[i] + v[j] + x;
-    let q := rotate 16 (v[l] ^ p);
-    let r := v[k] + q;
-    let s := rotate 12 (v[j] ^ r);
+let mix : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32, u32) :=
+  | a b c d x y -> (
+    let p := a + b + x;
+    let q := rotate 16 (d ^ p);
+    let r := c + q;
+    let s := rotate 12 (b ^ r);
     let t := p + s + y;
     let u := rotate 8 (q ^ t);
     let z := r + u;
-    v[i] := t;
-    v[j] := rotate 7 (s ^ z);
-    v[k] := z;
-    v[l] := u;
+    (t, rotate 7 (s ^ z), z, u)
   )
 
-let permute : u32 -> ref (array u32 16) -> mut (array u32 16) -> () / state, diverge :=
-  | i m v when i < 97 -> (
-    mix v 0 4 8  12 m[order[i + 0]  & 15] m[order[i + 1]  & 15];
-    mix v 1 5 9  13 m[order[i + 2]  & 15] m[order[i + 3]  & 15];
-    mix v 2 6 10 14 m[order[i + 4]  & 15] m[order[i + 5]  & 15];
-    mix v 3 7 11 15 m[order[i + 6]  & 15] m[order[i + 7]  & 15];
-    mix v 0 5 10 15 m[order[i + 8]  & 15] m[order[i + 9]  & 15];
-    mix v 1 6 11 12 m[order[i + 10] & 15] m[order[i + 11] & 15];
-    mix v 2 7 8  13 m[order[i + 12] & 15] m[order[i + 13] & 15];
-    mix v 3 4 9  14 m[order[i + 14] & 15] m[order[i + 15] & 15];
-    permute (i + 16) m v
+let permute :
+  u32 -> ref (array u32 16) -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
+    u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> array u32 8 / diverge :=
+  | i m v0 v1 v2 v3 v4 v5 v6 v7 v8 v9 v10 v11 v12 v13 v14 v15 when i < 97 -> (
+    let (c0, c4, c8, c12) := mix v0 v4 v8 v12 m[order[i] & 15] m[order[i + 1] & 15];
+    let (c1, c5, c9, c13) := mix v1 v5 v9 v13 m[order[i + 2] & 15] m[order[i + 3] & 15];
+    let (c2, c6, c10, c14) := mix v2 v6 v10 v14 m[
+      order[i + 4] & 15
+    ] m[order[i + 5] & 15];
+    let (c3, c7, c11, c15) := mix v3 v7 v11 v15 m[
+      order[i + 6] & 15
+    ] m[order[i + 7] & 15];
+    let (d0, d5, d10, d15) := mix c0 c5 c10 c15 m[
+      order[i + 8] & 15
+    ] m[order[i + 9] & 15];
+    let (d1, d6, d11, d12) := mix c1 c6 c11 c12 m[
+      order[i + 10] & 15
+    ] m[order[i + 11] & 15];
+    let (d2, d7, d8, d13) := mix c2 c7 c8 c13 m[
+      order[i + 12] & 15
+    ] m[order[i + 13] & 15];
+    let (d3, d4, d9, d14) := mix c3 c4 c9 c14 m[
+      order[i + 14] & 15
+    ] m[order[i + 15] & 15];
+    permute (i + 16) m d0 d1 d2 d3 d4 d5 d6 d7 d8 d9 d10 d11 d12 d13 d14 d15
   )
-  | _ _ _ -> ()
+  | _ _ v0 v1 v2 v3 v4 v5 v6 v7 v8 v9 v10 v11 v12 v13 v14 v15 -> [
+    v0 ^ v8,
+    v1 ^ v9,
+    v2 ^ v10,
+    v3 ^ v11,
+    v4 ^ v12,
+    v5 ^ v13,
+    v6 ^ v14,
+    v7 ^ v15
+  ]
 
 let compress :
   ref (array u32 8) -> ref (array u32 16) -> u64 -> u32 -> u32 ->
-    array u32 8 / state, diverge :=
-  | cv m counter size flags -> (
-    let v := mut [
-      cv[0],
-      cv[1],
-      cv[2],
-      cv[3],
-      cv[4],
-      cv[5],
-      cv[6],
-      cv[7],
-      initial[0],
-      initial[1],
-      initial[2],
-      initial[3],
-      u32 (counter & 0xffffffff),
-      u32 (counter >> 32),
-      size,
-      flags
-    ];
-    permute 0 m v;
-    [
-      v[0] ^ v[8],
-      v[1] ^ v[9],
-      v[2] ^ v[10],
-      v[3] ^ v[11],
-      v[4] ^ v[12],
-      v[5] ^ v[13],
-      v[6] ^ v[14],
-      v[7] ^ v[15]
-    ]
-  )
+    array u32 8 / diverge :=
+  | cv m counter size flags ->
+    permute 0 m cv[0] cv[1] cv[2] cv[3] cv[4] cv[5] cv[6] cv[7] initial[0] initial[1] initial[2] initial[3] (
+      u32 (counter & 0xffffffff)
+    ) (u32 (counter >> 32)) size flags
 
-let parent :
-  ref (array u32 8) -> ref (array u32 8) -> u32 -> array u32 8 / state, diverge :=
+let parent : ref (array u32 8) -> ref (array u32 8) -> u32 -> array u32 8 / diverge :=
   | a b root -> (
     let m := [
       a[0],
@@ -314,39 +321,59 @@ let finish : array u32 8 -> mut (vec u32) -> string / state, diverge :=
       finish (parent left cv root) stack
     )
 
-// One byte of lookahead distinguishes a full final chunk from an internal leaf.
+// Leave the final leaf in the buffer. Even a full 1 KiB leaf can be the root.
+let leaves :
+  bytes -> u64 -> mut (vec u32) -> option u32 / alloc, fail oom, state, diverge :=
+  | data n stack when 1024 < slice.len data -> (
+    let cv := chunk data[0..1024] 0 1024 n 0 initial;
+    match merge (n + 1) cv stack with
+      | false -> none
+      | true  -> leaves data[1024..slice.len data] (n + 1) stack
+  )
+  | data _ _ -> some (slice.len data)
+
+let last_chunk :
+  bytes -> u64 -> mut (vec u32) ->
+    result string host.io_error / alloc, fail oom, state, diverge :=
+  | data n stack -> match leaves data n stack with
+    | some left when left ≤ slice.len data -> (
+      let at    := slice.len data - left;
+      let index := n + u64 (at >> 10);
+      let root : u32 := match index with
+        | 0 -> 8
+        | _ -> 0;
+      let cv := chunk data[at..slice.len data] 0 left index root initial;
+      ok (finish cv stack)
+    )
+    | _                                    -> err host.failed
+
 let chunks :
   option (ref fs.handle) -> u64 -> mut (vec u8) -> mut (vec u32) ->
     result string host.io_error / alloc, fail oom, fs.read, io, state, diverge :=
-  | source n data stack when vec.len data = 1025 -> (
-    let cv     := chunk (vec.view data) 0 1024 n 0 initial;
-    let merged := merge (n + 1) cv stack;
-    match vec.pop data with
-      | _ when ¬merged -> err host.failed
-      | none           -> err host.failed
-      | some byte -> (
-        vec.truncate 0 data;
-        match vec.push byte data with
-          | err _ -> fail (oom ())
-          | ok _  -> chunks source (n + 1) data stack
+  | source n data stack when vec.len data = 65537 -> (
+    match leaves (vec.view data) n stack with
+      | some 1 -> (
+        match vec.pop data with
+          | none -> err host.failed
+          | some byte -> (
+            vec.truncate 0 data;
+            match vec.push byte data with
+              | err _ -> fail (oom ())
+              | ok _  -> chunks source (n + 64) data stack
+          )
       )
+      | _      -> err host.failed
   )
-  | source n data stack -> match read_more source (1025 - vec.len data) data with
+  | source n data stack -> match read_more source (65537 - vec.len data) data with
     | err cause -> err cause
-    | ok 0 -> (
-      let root : u32 := match n with
-        | 0 -> 8
-        | _ -> 0;
-      let cv := chunk (vec.view data) 0 (vec.len data) n root initial;
-      ok (finish cv stack)
-    )
-    | ok _ -> chunks source n data stack
+    | ok 0      -> last_chunk (vec.view data) n stack
+    | ok _      -> chunks source n data stack
 
 let blake3 :
   option (ref fs.handle) ->
     result string host.io_error / alloc, fail oom, fs.read, io, state, diverge :=
   | source -> (
-    let desk  := arena 16384;
+    let desk  := arena 262144;
     let data  := mut (vec.empty_in desk ());
     let stack := mut (vec.empty_in desk ());
     chunks source 0 data stack

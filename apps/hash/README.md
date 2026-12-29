@@ -17,11 +17,15 @@ With no files or a single dash, lhash reads standard input. A dash after
 stderr and leaves later inputs to run. Invalid options and I/O errors
 give status 2. Successful runs give status 0.
 
-Both algorithms run in native Lyren. SHA-256 processes 64 KiB at a time
-and appends the bit length at EOF. Unkeyed BLAKE3 uses 1 KiB chunks,
-one byte of lookahead and a stack of eight-word chaining values. Each
-completed pair of equal-sized subtrees reduces to its parent. Only the
-final compression uses the root flag.
+Both algorithms run in native Lyren. SHA-256 reads 64 KiB at a time,
+expands two schedule words together and processes four rounds per step.
+It appends the bit length at EOF.
+
+Unkeyed BLAKE3 reads up to 64 KiB plus one byte of lookahead. The extra
+byte distinguishes a complete 1 KiB chunk from the last chunk, which can
+itself be the root. Each round passes its state words directly between
+column and diagonal mixes. A stack of eight-word chaining values combines
+pairs of equal-sized subtrees. Only the final compression uses the root flag.
 
 This port generates checksums only. It omits checksum-list verification,
 keyed hashing and extended output. Diagnostics use Lyren's host error
