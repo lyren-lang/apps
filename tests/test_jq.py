@@ -74,6 +74,20 @@ class JqTests(unittest.TestCase):
         )
         self.assertEqual(self.invoke(".rows[3].b", data=data), b"null\n")
 
+    def test_output_failure_at_threshold_and_final_flush(self):
+        for size in (1, 65536):
+            with self.subTest(size=size), open(os.devnull, "rb") as read_only:
+                result = subprocess.run(
+                    [LJQ, "-r", "."],
+                    input=b'"' + b"x" * size + b'"',
+                    stdout=read_only,
+                    stderr=subprocess.PIPE,
+                    check=False,
+                    timeout=15,
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(b"ljq:", result.stderr)
+
     def test_comparison_boundaries(self):
         for op, expected in [
             ("<", b"-2\n"),
