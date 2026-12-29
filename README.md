@@ -31,6 +31,8 @@ Omit the command names to build the full set. The binaries have an `l` prefix to
 
 ## Latest verified benchmarks
 
+[**Explore the interactive results**](https://x-ryoppippi.github.io/lyren-apps/) to switch platforms, filter commands and inspect the exact arguments, sample variation and raw measurements. The [language suites](https://ryoppippi.github.io/blood-benchmarks/) cover kernels and library workloads.
+
 The [`benchmarks` branch](https://github.com/x-ryoppippi/lyren-apps/tree/benchmarks) holds the latest successful run and its history. CI publishes both platforms together. While a new run is pending or if it fails, the previous results stay visible. Each report names the source commit it measured.
 
 Each row uses its own scale. **Shorter bars mean lower median wall time.** Compare implementations on the same row and runner. The two machines have different CPUs and filesystems. Shared runners add noise, particularly for short processes. The tables include the median absolute deviation (MAD). Each JSON file includes the commands, binary digests, input manifest, output checks, running order and individual samples.

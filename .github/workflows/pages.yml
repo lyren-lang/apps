@@ -1,0 +1,72 @@
+name: Benchmark pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/pages.yml
+      - pages/**
+  workflow_run:
+    workflows: ["CLI benchmarks"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # Rejected events must not displace a pending refresh of the live site.
+  group: >-
+    benchmark-pages-${{ github.ref }}-${{ github.event.workflow_run.conclusion || 'success' }}-${{
+    github.event.workflow_run.head_repository.full_name || github.repository }}-${{
+    github.event.workflow_run.event == 'pull_request' }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name != 'workflow_run' ||
+       (github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.event != 'pull_request' &&
+        github.event.workflow_run.head_repository.full_name == github.repository))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: benchmarks
+          path: snapshot
+          persist-credentials: false
+      - name: Validate with the measured pins and render the latest reports
+        shell: bash
+        run: |
+          measured=$(jq -er '.revision' snapshot/linux-x86_64.json)
+          [[ "$measured" =~ ^[0-9a-f]{40}$ ]]
+          git merge-base --is-ancestor "$measured" HEAD
+          git restore --source="$measured" --worktree -- flake.lock 'bench/*.json'
+          python3 -B pages/build.py snapshot public
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: public
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy the benchmark site
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

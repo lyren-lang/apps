@@ -4,6 +4,7 @@ import io
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -129,6 +130,30 @@ def fixture():
 
 
 class Publication(unittest.TestCase):
+    def test_page_pairs_the_same_source_and_escapes_metadata(self):
+        with patch.object(sys, "path", [str(PROJECT), *sys.path]):
+            from pages import build as site
+
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                report = fixture()
+                report["host"]["cpu"] = "</script><p>cpu</p>"
+                (root / "linux-x86_64.json").write_text(json.dumps(report))
+                report["host"].update(system="Darwin", machine="arm64")
+                mac = root / "darwin-arm64.json"
+                mac.write_text(json.dumps(report))
+                with patch.object(site, "revision", return_value="e" * 40):
+                    site.build(root, root / "public")
+                page = (root / "public/index.html").read_text()
+                self.assertNotIn("</script><p>cpu</p>", page)
+                self.assertNotIn("@@DATA@@", page)
+                self.assertIn("darwin-arm64.json", page)
+                self.assertIn("linux-x86_64.json", page)
+                report["revision"] = "c" * 40
+                mac.write_text(json.dumps(report))
+                with self.assertRaises(ValueError):
+                    site.measurements(root, "e" * 40)
+
     def test_reports_have_their_own_history(self):
         with tempfile.TemporaryDirectory(prefix="bench publish ") as tmp:
             root = Path(tmp)

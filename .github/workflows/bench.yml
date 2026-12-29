@@ -90,7 +90,8 @@ jobs:
   publish:
     needs: [check, benchmark]
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && !inputs.candidate
-    concurrency: publish-benchmarks
+    # A slow run of an older revision must not replace a pending publication.
+    concurrency: publish-benchmarks-${{ github.sha }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
