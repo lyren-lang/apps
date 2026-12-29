@@ -165,7 +165,7 @@ let blocks :
       let block  := vec.view data;
       let breaks := match mask & lines with
         | 0 -> 0
-        | _ -> newlines n 0 block;
+        | _ -> newlines 0 block;
       let (runs, open_word) := match mask & words with
         | 0 -> (0, false)
         | _ -> word_count n 0 (
@@ -207,8 +207,16 @@ let pair : u8 -> u8 -> u8 -> u8 -> u8 -> u8 -> u8 -> u8 -> u64 :=
 let ascii_misses : u64 -> u64 :=
   | x -> ((x + low_bits) & high_bits) >> 7
 
-let newlines : u32 -> u32 -> bytes -> u32 :=
-  | left n data when 31 < left ∧ 31 < slice.len data -> (
+let total_bytes : u64 -> u32 :=
+  | x -> (
+    let s := (x & 0x00ff00ff00ff00ff) + ((x >> 8) & 0x00ff00ff00ff00ff);
+    let t := s + (s >> 16);
+    u32 ((t + (t >> 32)) & 0xffff)
+  )
+
+let newlines_chunk : u32 -> u64 -> u32 -> bytes -> (u32, bytes) :=
+  | 0 acc n data -> (n - total_bytes acc, data)
+  | steps acc n data when 31 < slice.len data -> (
     let a := (pair data[0] data[1] data[2] data[3] data[4] data[5] data[6] data[7])
       ^ 0x0a0a0a0a0a0a0a0a;
     let b := (
@@ -223,9 +231,16 @@ let newlines : u32 -> u32 -> bytes -> u32 :=
     let miss := match (a | b | c | d) & high_bits with
       | 0 -> (ascii_misses a + ascii_misses b) + (ascii_misses c + ascii_misses d)
       | _ -> (nonzero a + nonzero b) + (nonzero c + nonzero d);
-    newlines (left - 32) (n + 32 - total_bits miss) data[32..slice.len data]
+    newlines_chunk (steps - 1) (acc + miss) (n + 32) data[32..slice.len data]
   )
-  | _ n data -> tail_lines 0 n data
+  | _ acc n data -> (n - total_bytes acc, data)
+
+let newlines : u32 -> bytes -> u32 / diverge :=
+  | n data when 31 < slice.len data -> (
+    let (next, rest) := newlines_chunk 60 0 n data;
+    newlines next rest
+  )
+  | n data -> tail_lines 0 n data
 
 let half : u8 -> u8 -> u8 -> u8 -> u32 :=
   | a b c d -> (u32 a | (u32 b << 8) | (u32 c << 16) | (u32 d << 24))
