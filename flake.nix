@@ -88,6 +88,10 @@
               export LYREN_APPS_RIVALS=${rivals}
               export BLOOD_SOURCE=${blood-src}
               export BLOOD=${blood}/blood
+              ${lib.optionalString (!darwin) ''
+                export BLOOD_LIBLLVM=${lib.getLib pkgs.llvmPackages_20.llvm}/lib/libLLVM.so
+                test -f "$BLOOD_LIBLLVM"
+              ''}
               export LYR=${compiler}/bin/lyr
               exec ${pkgs.python3}/bin/python3 -B -E -s ${self}/bench/cli.py ${mode} "$@"
             '';
