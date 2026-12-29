@@ -312,6 +312,43 @@ class SortTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 0)
         self.assertIn(b"Usage: lsort", proc.stdout)
 
+    def test_eight_byte_prefix_ties_and_streaming_distinct_runs(self):
+        # Exercise cached 8-byte lexical prefixes across lengths 0..10 and extreme bytes.
+        rows = [
+            b"",
+            b"\x00",
+            b"\x00" * 7,
+            b"\x00" * 8,
+            b"\x00" * 8 + b"\x00",
+            b"\x00" * 8 + b"\x01",
+            b"abcdefgh",
+            b"abcdefg",
+            b"abcdefgh0",
+            b"abcdefgh\xff",
+            b"abcdefgi",
+            b"\xff" * 7,
+            b"\xff" * 8,
+            b"\xff" * 8 + b"\x00",
+            b"\xff" * 9,
+        ] * 40
+        rng = random.Random(2026)
+        rng.shuffle(rows)
+        data = lines(rows)
+        self.check_output(data, lines(sorted(rows)))
+        self.check_output(data, lines(sorted(rows, reverse=True)), "-r")
+        self.check_output(data, lines(sorted(set(rows))), "-u")
+        self.check_output(data, lines(sorted(set(rows), reverse=True)), "-ru")
+
+        # Exercise streaming distinct integer output in forward and reverse order.
+        nums = [
+            str(n).encode() for n in (-500, -100, -9, -1, 0, 1, 9, 10, 99, 100, 500)
+        ] * 25
+        rng.shuffle(nums)
+        ndata = lines(nums)
+        self.check_output(ndata, lines(sorted(set(nums))), "-u")
+        self.check_output(ndata, lines(sorted(nums, reverse=True)), "-r")
+        self.check_output(ndata, lines(sorted(set(nums), reverse=True)), "-ru")
+
 
 if __name__ == "__main__":
     unittest.main()

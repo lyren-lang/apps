@@ -99,11 +99,35 @@ let row := (
   key   : u32
 )
 
+let lex_row := (
+  start : u32,
+  stop  : u32,
+  key   : u64
+)
+
 let word : bytes -> u32 -> u32 / fail bounds :=
   | data i -> half data[i + 3] data[i + 2] data[i + 1] data[i]
 
 let half : u8 -> u8 -> u8 -> u8 -> u32 :=
   | a b c d -> (u32 a | (u32 b << 8) | (u32 c << 16) | (u32 d << 24))
+
+let word64 : bytes -> u32 -> u64 / fail bounds :=
+  | data i -> (
+    let hi := word data i;
+    let lo := word data (i + 4);
+    (u64 hi << 32) | u64 lo
+  )
+
+let partial64 : bytes -> u32 -> u32 -> u32 -> u64 -> u64 / fail bounds, diverge :=
+  | data p stop k acc when k < 8 ∧ p < stop -> (
+    let shift := ((7 - k) * 8) & 63;
+    partial64 data (p + 1) stop (k + 1) (acc | (u64 data[p] << shift))
+  )
+  | _ _ _ _ acc -> acc
+
+let load_key64 : bytes -> u32 -> u32 -> u64 / fail bounds, diverge :=
+  | data p stop when p + 7 < stop -> word64 data p
+  | data p stop -> partial64 data p stop 0 0
 
 let marked : u32 -> u32 -> u64 :=
   | a b -> (
@@ -151,6 +175,17 @@ let collect :
   )
   | _ _ _ _ -> ()
 
+let collect_lex :
+  bytes -> u32 -> mut (vec lex_row) ->
+    () / alloc, fail oom, fail bounds, state, diverge :=
+  | data i rows when i < slice.len data -> (
+    let stop := end_line data[i..slice.len data] i;
+    match vec.push (lex_row (start := i, stop := stop, key := 0)) rows with
+      | err _ -> fail (oom ())
+      | ok _  -> collect_lex data (stop + 1) rows
+  )
+  | _ _ _ -> ()
+
 let capacity : u32 -> u32 -> u32 / diverge :=
   | n k when 16 * k < n ∧ k < 262144 -> capacity n (2 * k)
   | _ k -> k
@@ -189,40 +224,134 @@ let initialise :
     | ok _  -> initialise (n - 1) chunk xs
     | err _ -> fail (oom ())
 
+let first_is_integer : bytes -> bool / fail bounds, diverge :=
+  | data when 0 < slice.len data -> (
+    let (_, start, end) := number_key data 0;
+    match data[end] with
+      | 10
+        when start < slice.len data
+          ∧ start < end
+          ∧ (48 < data[start] ∨ decide_bool (end = 1)) -> true
+      | _ -> false
+  )
+  | _                            -> false
+
 let sort : u32 -> bytes -> exit / alloc, fail oom, fail bounds, io, state, diverge :=
   | flags data -> (
-    let table := arena 8388608;
-    let bins  := mut (vec.empty_in table ());
-    let size  := capacity (slice.len data) 64;
-    let r     := row (start := 0, stop := 0, key := 0);
-    let zeros := [r, r, r, r, r, r, r, r];
-    initialise (size >> 3) zeros[0..8] bins;
-    let (low, high) := frequencies data 0 4294967295 0 (size - 1) bins;
     let output := mut (vec.empty_in desk ());
-    match high with
-      | n when 0 < n ∧ (flags & 1 = 1) ->
-        emit data flags true (vec.view bins) low (high + 1) output
-      | _ -> (
+    match first_is_integer data with
+      | false when flags & 1 = 0 -> sort_lex flags data output
+      | false -> (
         let rows := mut (vec.empty_in desk ());
+        collect data 1 0 rows;
+        let spare := mut (vec.empty_in desk ());
+        match vec.append (vec.view rows) spare with
+          | err _ -> fail (oom ())
+          | ok _  -> radix data flags 0 (vec.len rows) 0 false rows spare;
+        emit data flags false (vec.view rows) 0 (vec.len rows) output
+      )
+      | true  -> (
+        let table := arena 8388608;
+        let bins  := mut (vec.empty_in table ());
+        let size  := capacity (slice.len data) 64;
+        let r     := row (start := 0, stop := 0, key := 0);
+        let zeros := [
+          r,
+          r,
+          r,
+          r,
+          r,
+          r,
+          r,
+          r,
+          r,
+          r,
+          r,
+          r,
+          r,
+          r,
+          r,
+          r,
+          r,
+          r,
+          r,
+          r,
+          r,
+          r,
+          r,
+          r,
+          r,
+          r,
+          r,
+          r,
+          r,
+          r,
+          r,
+          r,
+        ];
+        initialise (size >> 5) zeros[0..32] bins;
+        let (low, high) := frequencies data 0 4294967295 0 (size - 1) bins;
         match high with
+          | n when 0 < n ∧ (flags & 1 = 1) ->
+            emit data flags true (vec.view bins) low (high + 1) output
+          | 0 when flags & 1 = 0 -> sort_lex flags data output
           | 0 -> (
-            collect data (flags & 1) 0 rows;
+            let rows := mut (vec.empty_in desk ());
+            collect data 1 0 rows;
             let spare := mut (vec.empty_in desk ());
             match vec.append (vec.view rows) spare with
               | err _ -> fail (oom ())
-              | ok _  -> radix data flags 0 (vec.len rows) 0 false rows spare
+              | ok _  -> radix data flags 0 (vec.len rows) 0 false rows spare;
+            emit data flags false (vec.view rows) 0 (vec.len rows) output
           )
           | _ -> (
-            let table := vec.view bins;
-            let neg   := saturating.sub 2147483648 high;
-            let pos   := saturating.sub low 2147483648;
-            distinct table neg (saturating.sub 2147483648 low) 4294967295 1 10 rows;
-            match high < 2147483648 with
-              | true  -> ()
-              | false -> distinct table pos (saturating.sub high 2147483648) 1 0 10 rows
-          );
-        emit data flags (0 < high) (vec.view rows) 0 (vec.len rows) output
+            let table  := vec.view bins;
+            let neg_lo := saturating.sub 2147483648 high;
+            let neg_hi := saturating.sub 2147483648 low;
+            let pos_lo := saturating.sub low        2147483648;
+            let pos_hi := saturating.sub high       2147483648;
+            let ok_all := match flags & 2 with
+              | 0 -> (
+                match emit_distinct data flags table neg_lo neg_hi 4294967295 1 10 output with
+                  | false -> false
+                  | true  -> match high < 2147483648 with
+                    | true  -> true
+                    | false ->
+                      emit_distinct data flags table pos_lo pos_hi 1 0 10 output
+              )
+              | _ -> (
+                let pos_ok := match high < 2147483648 with
+                  | true  -> true
+                  | false ->
+                    emit_distinct_rev data flags table pos_lo pos_hi 1 0 9 output;
+                match pos_ok with
+                  | false -> false
+                  | true  ->
+                    emit_distinct_rev
+                      data flags table neg_lo neg_hi 4294967295 1 9 output
+              );
+            match ok_all with
+              | false -> problem "lsort: output error"
+              | true  -> match host.write_output (vec.view output) with
+                | err _ -> problem "lsort: output error"
+                | ok _  -> success
+          )
       )
+  )
+
+let sort_lex :
+  u32 -> bytes -> mut (vec u8) ->
+    exit / alloc, fail oom, fail bounds, io, state, diverge :=
+  | flags data output -> (
+    let rows := mut (vec.empty_in desk ());
+    collect_lex data 0 rows;
+    let spare := mut (vec.empty_in desk ());
+    match vec.append (vec.view rows) spare with
+      | err _ -> fail (oom ())
+      | ok _  -> radix_lex data 0 (vec.len rows) 0 false rows spare;
+    match flags with
+      | 0 -> emit_lex_plain data (vec.view rows) 0 (vec.len rows) output
+      | _ -> emit_lex data flags (vec.view rows) 0 (vec.len rows) output
   )
 
 // Prune a decimal subtree when none of its prefix intervals meet the range.
@@ -232,27 +361,70 @@ let reachable : u32 -> u32 -> u32 -> u32 -> bool / diverge :=
   | n end low high when n    < 100000000 -> reachable (n * 10) (end * 10) low high
   | _ _ _ _ -> false
 
-let distinct :
-  slice row -> u32 -> u32 -> u32 -> u32 -> u32 -> mut (vec row) ->
-    () / alloc, fail oom, fail bounds, state, diverge :=
-  | bins low high step n end rows when n < end ∧ n ≤ high -> (
-    match low ≤ n with
-      | false -> ()
-      | true  -> (
-        let key  := n * step;
-        let item := bins[key & (slice.len bins - 1)];
-        match item.key with
-          | 0 -> ()
-          | _ -> match vec.push item rows with
-            | err _ -> fail (oom ())
-            | ok _  -> ()
-      );
-    match 0 < n ∧ n < 100000000 ∧ reachable (n * 10) (n * 10 + 10) low high with
-      | true  -> distinct bins low high step (n * 10) (n * 10 + 10) rows
-      | false -> ();
-    distinct bins low high step (n + 1) end rows
+let emit_bin :
+  bytes -> u32 -> slice row -> u32 -> u32 -> mut (vec u8) ->
+    bool / alloc, fail oom, fail bounds, io, state, diverge :=
+  | data flags bins step n out -> (
+    let key  := n * step;
+    let item := bins[key & (slice.len bins - 1)];
+    match item.key with
+      | 0 -> true
+      | k -> (
+        let repeat := match flags & 4 with
+          | 0 -> k
+          | _ -> 1;
+        copies data[item.start..item.stop + 1] repeat out
+      )
   )
-  | _ _ _ _ _ _ _ -> ()
+
+let emit_distinct :
+  bytes -> u32 -> slice row -> u32 -> u32 -> u32 -> u32 -> u32 -> mut (vec u8) ->
+    bool / alloc, fail oom, fail bounds, io, state, diverge :=
+  | data flags bins low high step n end out when n < end ∧ n ≤ high -> (
+    let self_ok := match low ≤ n with
+      | false -> true
+      | true  -> emit_bin data flags bins step n out;
+    match self_ok with
+      | false -> false
+      | true  -> (
+        let sub_ok := match 0 < n ∧ n < 100000000 ∧ reachable (n * 10) (
+          n * 10 + 10
+        ) low high with
+          | true  ->
+            emit_distinct data flags bins low high step (n * 10) (n * 10 + 10) out
+          | false -> true;
+        match sub_ok with
+          | false -> false
+          | true  -> emit_distinct data flags bins low high step (n + 1) end out
+      )
+  )
+  | _ _ _ _ _ _ _ _ _ -> true
+
+let emit_distinct_rev :
+  bytes -> u32 -> slice row -> u32 -> u32 -> u32 -> u32 -> u32 -> mut (vec u8) ->
+    bool / alloc, fail oom, fail bounds, io, state, diverge :=
+  | data flags bins low high step lo n out -> (
+    let ok_here := match n ≤ high with
+      | false -> true
+      | true  -> (
+        let sub_ok := match 0 < n ∧ n < 100000000 ∧ reachable (n * 10) (
+          n * 10 + 10
+        ) low high with
+          | true  ->
+            emit_distinct_rev data flags bins low high step (n * 10) (n * 10 + 9) out
+          | false -> true;
+        match sub_ok with
+          | false -> false
+          | true  -> match low ≤ n with
+            | false -> true
+            | true  -> emit_bin data flags bins step n out
+      );
+    match ok_here with
+      | false -> false
+      | true  -> match lo < n with
+        | true  -> emit_distinct_rev data flags bins low high step lo (n - 1) out
+        | false -> true
+  )
 
 let copies :
   bytes -> u32 -> mut (vec u8) -> bool / alloc, fail oom, io, state, diverge :=
@@ -270,6 +442,62 @@ let copies :
           copies line (n - 1) out
         )
   )
+
+let emit_grouped_rev :
+  bytes -> slice row -> u32 -> mut (vec u8) ->
+    exit / alloc, fail oom, fail bounds, io, state, diverge :=
+  | data rows hi out when 0 < hi -> (
+    let item := rows[hi - 1];
+    match copies data[item.start..item.stop + 1] item.key out with
+      | true  -> emit_grouped_rev data rows (hi - 1) out
+      | false -> problem "lsort: output error"
+  )
+  | _ _ _ out -> match host.write_output (vec.view out) with
+    | err _ -> problem "lsort: output error"
+    | ok _  -> success
+
+let emit_lex_plain :
+  bytes -> slice lex_row -> u32 -> u32 -> mut (vec u8) ->
+    exit / alloc, fail oom, fail bounds, io, state, diverge :=
+  | data rows lo hi out when lo < hi -> (
+    let item := rows[lo];
+    match vec.append data[item.start..item.stop + 1] out with
+      | err _ -> fail (oom ())
+      | ok _  -> ();
+    match vec.len out with
+      | size when size < 262144 -> emit_lex_plain data rows (lo + 1) hi out
+      | _ -> match host.write_output (vec.view out) with
+        | err _ -> problem "lsort: output error"
+        | ok _  -> (
+          vec.truncate 0 out;
+          emit_lex_plain data rows (lo + 1) hi out
+        )
+  )
+  | _ _ _ _ out -> match host.write_output (vec.view out) with
+    | err _ -> problem "lsort: output error"
+    | ok _  -> success
+
+let emit_lex :
+  bytes -> u32 -> slice lex_row -> u32 -> u32 -> mut (vec u8) ->
+    exit / alloc, fail oom, fail bounds, io, state, diverge :=
+  | data flags rows lo hi out when lo < hi -> (
+    let (at, next, end) := match flags & 2 with
+      | 0 -> (lo, lo + 1, hi)
+      | _ -> (hi - 1, lo, hi - 1);
+    let item := rows[at];
+    let keep := match flags & 4 with
+      | 4 when 0 < at -> compare_lex_rows data rows[at - 1] item 0
+      | _             -> true;
+    let ok_write := match keep with
+      | false -> true
+      | true  -> copies data[item.start..item.stop + 1] 1 out;
+    match ok_write with
+      | true  -> emit_lex data flags rows next end out
+      | false -> problem "lsort: output error"
+  )
+  | _ _ _ _ _ out -> match host.write_output (vec.view out) with
+    | err _ -> problem "lsort: output error"
+    | ok _  -> success
 
 let emit :
   bytes -> u32 -> bool -> slice row -> u32 -> u32 -> mut (vec u8) ->
@@ -299,45 +527,303 @@ let emit :
     | err _ -> problem "lsort: output error"
     | ok _  -> success
 
+// --- 64-bit cached-key MSD radix for lexical sorting ---
+
+let finish_lex :
+  bool -> u32 -> u32 -> ref (vec lex_row) -> mut (vec lex_row) ->
+    () / fail bounds, state, diverge :=
+  | true i hi src dest when i < hi -> (
+    dest[i] := src[i];
+    finish_lex true (i + 1) hi src dest
+  )
+  | _ _ _ _ _ -> ()
+
+let fill_keys64 :
+  bytes -> u32 -> u32 -> u32 -> u64 -> u32 -> u64 -> mut (vec lex_row) ->
+    (u32, u64) / fail bounds, state, diverge :=
+  | data depth i hi first_w safe diff rows when i < hi -> (
+    let item := rows[i];
+    let len  := item.stop - item.start;
+    let rem  := saturating.sub len depth;
+    let w    := load_key64 data (item.start + depth) item.stop;
+    rows[i].key := w;
+    fill_keys64 data depth (i + 1) hi first_w (u32.least safe rem) (
+      diff | (w ^ first_w)
+    ) rows
+  )
+  | _ _ _ _ _ safe diff _ -> (safe, diff)
+
+let diff_keys64 :
+  u32 -> u32 -> u64 -> u64 -> ref (vec lex_row) -> u64 / fail bounds, diverge :=
+  | i hi first_w diff rows when i < hi ->
+    diff_keys64 (i + 1) hi first_w (diff | (rows[i].key ^ first_w)) rows
+  | _ _ _ diff _ -> diff
+
+let skip_common_pos : u32 -> u32 -> u64 -> u32 / diverge :=
+  | pos safe diff when pos < safe ∧ pos < 8 -> (
+    let shift := ((7 - pos) * 8) & 63;
+    match (diff >> shift) & 255 with
+      | 0 -> skip_common_pos (pos + 1) safe diff
+      | _ -> pos
+  )
+  | pos _ _ -> pos
+
+let tally_key1 :
+  u32 -> u32 -> u32 -> ref (vec lex_row) -> mut (array u32 257) ->
+    () / fail bounds, state, diverge :=
+  | shift i hi rows bins when i < hi ∧ shift < 64 -> (
+    let k := u32 ((rows[i].key >> shift) & 255);
+    bins[k] := bins[k] + 1;
+    tally_key1 shift (i + 1) hi rows bins
+  )
+  | _ _ _ _ _ -> ()
+
+let scatter_key1 :
+  u32 -> u32 -> u32 -> ref (vec lex_row) -> mut (vec lex_row) -> mut (array u32 257) ->
+    () / fail bounds, state, diverge :=
+  | shift i hi rows spare bins when i < hi ∧ shift < 64 -> (
+    let item := rows[i];
+    let k    := u32 ((item.key >> shift) & 255);
+    let at   := bins[k];
+    spare[at] := item;
+    bins[k] := at + 1;
+    scatter_key1 shift (i + 1) hi rows spare bins
+  )
+  | _ _ _ _ _ _ -> ()
+
+let tally_key2 :
+  u32 -> u32 -> u32 -> ref (vec lex_row) -> mut (array u32 257) ->
+    () / fail bounds, state, diverge :=
+  | shift i hi rows bins when i < hi ∧ shift < 56 -> (
+    let w := rows[i].key >> shift;
+    let k := u32 ((((w >> 8) & 15) << 4) | (w & 15));
+    bins[k] := bins[k] + 1;
+    tally_key2 shift (i + 1) hi rows bins
+  )
+  | _ _ _ _ _ -> ()
+
+let scatter_key2 :
+  u32 -> u32 -> u32 -> ref (vec lex_row) -> mut (vec lex_row) -> mut (array u32 257) ->
+    () / fail bounds, state, diverge :=
+  | shift i hi rows spare bins when i < hi ∧ shift < 56 -> (
+    let item := rows[i];
+    let w    := item.key >> shift;
+    let k    := u32 ((((w >> 8) & 15) << 4) | (w & 15));
+    let at   := bins[k];
+    spare[at] := item;
+    bins[k] := at + 1;
+    scatter_key2 shift (i + 1) hi rows spare bins
+  )
+  | _ _ _ _ _ _ -> ()
+
+let groups_window :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> ref (array u32 257) ->
+    mut (vec lex_row) -> mut (vec lex_row) -> () / fail bounds, state, diverge :=
+  | data depth next_pos safe k lo limit flipped bins rows spare when k < limit -> (
+    let hi := bins[k];
+    match hi - lo with
+      | 0 -> ()
+      | 1 -> finish_lex flipped lo hi rows spare
+      | n when n < 24 -> (
+        insertion_lex data (depth + next_pos) lo (lo + 1) hi rows;
+        finish_lex flipped lo hi rows spare
+      )
+      | _ when next_pos < safe -> (
+        let d := diff_keys64 (lo + 1) hi rows[lo].key 0 rows;
+        radix_window data depth next_pos safe d lo hi flipped rows spare
+      )
+      | _ -> radix_lex data lo hi (depth + safe) flipped rows spare;
+    groups_window data depth next_pos safe (k + 1) hi limit flipped bins rows spare
+  )
+  | _ _ _ _ _ _ _ _ _ _ _ -> ()
+
+let radix_window :
+  bytes -> u32 -> u32 -> u32 -> u64 -> u32 -> u32 -> bool -> mut (vec lex_row) ->
+    mut (vec lex_row) -> () / fail bounds, state, diverge :=
+  | data depth pos safe diff lo hi flipped rows spare -> (
+    let p := skip_common_pos pos safe diff;
+    match p < safe with
+      | false -> radix_lex data lo hi (depth + safe) flipped rows spare
+      | true  -> (
+        let bins := mut (stack.array u32 257);
+        let pair := match p + 1 < safe ∧ p < 7 ∧ 48 ≤ hi - lo with
+          | true  -> (
+            let sh2 := ((6 - p) * 8) & 63;
+            decide_bool (((diff >> sh2) & 0xf0f0) = 0)
+          )
+          | false -> false;
+        match pair with
+          | true  -> (
+            let sh2 := ((6 - p) * 8) & 63;
+            tally_key2 sh2 lo hi rows bins;
+            let limit := prefix 0 lo hi bins;
+            scatter_key2 sh2 lo hi rows spare bins;
+            groups_window data depth (p + 2) safe 0 lo limit (¬flipped) bins spare rows
+          )
+          | false -> (
+            let sh1 := ((7 - p) * 8) & 63;
+            tally_key1 sh1 lo hi rows bins;
+            let limit := prefix 0 lo hi bins;
+            scatter_key1 sh1 lo hi rows spare bins;
+            groups_window data depth (p + 1) safe 0 lo limit (¬flipped) bins spare rows
+          )
+      )
+  )
+
+let bucket_lex : bytes -> u32 -> lex_row -> u32 / fail bounds :=
+  | data depth item when item.start + depth < item.stop ->
+    1 + u32 data[item.start + depth]
+  | _ _ _ -> 0
+
+let tally_end :
+  bytes -> u32 -> u32 -> u32 -> mut (vec lex_row) -> mut (array u32 257) ->
+    () / fail bounds, state, diverge :=
+  | data depth i hi rows bins when i < hi -> (
+    let k := bucket_lex data depth rows[i];
+    rows[i].key := u64 k;
+    bins[k] := bins[k] + 1;
+    tally_end data depth (i + 1) hi rows bins
+  )
+  | _ _ _ _ _ _ -> ()
+
+let scatter_end :
+  u32 -> u32 -> ref (vec lex_row) -> mut (vec lex_row) -> mut (array u32 257) ->
+    () / fail bounds, state, diverge :=
+  | i hi rows spare bins when i < hi -> (
+    let item := rows[i];
+    let k    := u32 (item.key & 511);
+    let at   := bins[k];
+    spare[at] := item;
+    bins[k] := at + 1;
+    scatter_end (i + 1) hi rows spare bins
+  )
+  | _ _ _ _ _ -> ()
+
+let groups_end :
+  bytes -> u32 -> u32 -> u32 -> u32 -> bool -> ref (array u32 257) ->
+    mut (vec lex_row) -> mut (vec lex_row) -> () / fail bounds, state, diverge :=
+  | data depth k lo limit flipped bins rows spare when k < limit -> (
+    let hi := bins[k];
+    match hi - lo with
+      | 0            -> ()
+      | 1            -> finish_lex flipped lo hi rows spare
+      | _ when k = 0 -> finish_lex flipped lo hi rows spare
+      | _            -> radix_lex data lo hi (depth + 1) flipped rows spare;
+    groups_end data depth (k + 1) hi limit flipped bins rows spare
+  )
+  | _ _ _ _ _ _ _ _ _ -> ()
+
+let radix_lex :
+  bytes -> u32 -> u32 -> u32 -> bool -> mut (vec lex_row) -> mut (vec lex_row) ->
+    () / fail bounds, state, diverge :=
+  | data lo hi depth flipped rows spare when hi - lo < 24 ∨ 127 < depth -> (
+    merge_sort_lex data depth lo hi rows spare;
+    finish_lex flipped lo hi rows spare
+  )
+  | data lo hi depth flipped rows spare -> (
+    let first   := rows[lo];
+    let rem0    := saturating.sub (first.stop - first.start) depth;
+    let first_w := load_key64 data (first.start + depth) first.stop;
+    rows[lo].key := first_w;
+    let (safe, diff) := fill_keys64 data depth (lo + 1) hi first_w (
+      u32.least 8 rem0
+    ) 0 rows;
+    match safe with
+      | 0 -> (
+        let bins := mut (stack.array u32 257);
+        tally_end data depth lo hi rows bins;
+        match bins[u32 (rows[lo].key & 511)] with
+          | n when n = hi - lo -> finish_lex flipped lo hi rows spare
+          | _ -> (
+            let limit := prefix 0 lo hi bins;
+            scatter_end lo hi rows spare bins;
+            groups_end data depth 0 lo limit (¬flipped) bins spare rows
+          )
+      )
+      | 8 when diff = 0 -> radix_lex data lo hi (depth + 8) flipped rows spare
+      | _               -> radix_window data depth 0 safe diff lo hi flipped rows spare
+  )
+
+let compare_lex_rows :
+  bytes -> lex_row -> lex_row -> u32 -> bool / fail bounds, diverge :=
+  | data x y depth when x.start + depth + 3 < x.stop ∧ y.start + depth + 3 < y.stop -> (
+    let a := word data (x.start + depth);
+    let b := word data (y.start + depth);
+    match a with
+      | _ when a = b -> compare_lex_rows data x y (depth + 4)
+      | _            -> a < b
+  )
+  | data x y depth -> lexical data (x.start + depth) (y.start + depth)
+
+let insertion_lex :
+  bytes -> u32 -> u32 -> u32 -> u32 -> mut (vec lex_row) ->
+    () / fail bounds, state, diverge :=
+  | data depth lo i hi rows when i < hi -> (
+    insert_lex data depth lo i rows[i] rows;
+    insertion_lex data depth lo (i + 1) hi rows
+  )
+  | _ _ _ _ _ _ -> ()
+
+let insert_lex :
+  bytes -> u32 -> u32 -> u32 -> lex_row -> mut (vec lex_row) ->
+    () / fail bounds, state, diverge :=
+  | data depth lo i item rows ->
+    match lo < i ∧ compare_lex_rows data item rows[i - 1] depth with
+      | true  -> (
+        rows[i] := rows[i - 1];
+        insert_lex data depth lo (i - 1) item rows
+      )
+      | false -> (
+        rows[i] := item;
+      )
+
+let merge_sort_lex :
+  bytes -> u32 -> u32 -> u32 -> mut (vec lex_row) -> mut (vec lex_row) ->
+    () / fail bounds, state, diverge :=
+  | data depth lo hi rows spare when hi - lo < 24 ->
+    insertion_lex data depth lo (lo + 1) hi rows
+  | data depth lo hi rows spare when lo + 1 < hi  -> (
+    let mid := (lo + hi) >> 1;
+    merge_sort_lex data depth lo  mid rows spare;
+    merge_sort_lex data depth mid hi  rows spare;
+    match compare_lex_rows data rows[mid] rows[mid - 1] depth with
+      | false -> ()
+      | true  -> (
+        merge_lex data depth lo mid mid hi lo rows spare;
+        finish_lex true lo hi spare rows
+      )
+  )
+  | _ _ _ _ _ _ -> ()
+
+let merge_lex :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> ref (vec lex_row) ->
+    mut (vec lex_row) -> () / fail bounds, state, diverge :=
+  | data depth i mid j hi at rows spare when at < hi -> (
+    match decide_bool (
+      i = mid
+    ) ∨ (j < hi ∧ compare_lex_rows data rows[j] rows[i] depth) with
+      | true  -> (
+        spare[at] := rows[j];
+        merge_lex data depth i mid (j + 1) hi (at + 1) rows spare
+      )
+      | false -> (
+        spare[at] := rows[i];
+        merge_lex data depth (i + 1) mid j hi (at + 1) rows spare
+      )
+  )
+  | _ _ _ _ _ _ _ _ _ -> ()
+
+// --- Numeric radix sort ---
+
 let digit : u32 -> u32 -> u32 -> u32 :=
   | flags depth key when flags & 1 = 1 -> (key >> ((24 - depth * 8) & 31)) & 255
   | _ _ key -> key
 
-let bucket : bytes -> u32 -> u32 -> row -> u32 / fail bounds :=
-  | data flags depth item when flags & 8 = 8 -> (
-    let at := item.start + depth;
-    1 + (((u32 data[at] & 15) << 4) | (u32 data[at + 1] & 15))
-  )
-  | data _ depth item when item.start + depth < item.stop ->
-    1 + u32 data[item.start + depth]
-  | _ _ _ _ -> 0
-
-// With fixed high nibbles, one radix digit preserves the order of two bytes.
-let pairs :
-  bytes -> u32 -> u32 -> u32 -> u32 -> ref (vec row) -> bool / fail bounds, diverge :=
-  | data depth mask i hi rows when i < hi -> (
-    let item := rows[i];
-    let p    := item.start + depth;
-    match p + 1 < item.stop with
-      | false -> false
-      | true  -> match ((u32 data[p] << 8) | u32 data[p + 1]) & 0xf0f0 with
-        | k when k = mask -> pairs data depth mask (i + 1) hi rows
-        | _               -> false
-  )
-  | _ _ _ _ _ _ -> true
-
-// Only numeric sorting needs the original key after a partition.
 let tally :
   bytes -> u32 -> u32 -> u32 -> u32 -> mut (vec row) -> mut (array u32 257) ->
     () / fail bounds, state, diverge :=
   | data flags depth i hi rows bins when i < hi -> (
-    let k := match flags & 1 with
-      | 0 -> (
-        let code := bucket data flags depth rows[i];
-        rows[i].key := code;
-        code
-      )
-      | _ -> digit flags depth rows[i].key;
+    let k := digit flags depth rows[i].key;
     bins[k] := bins[k] + 1;
     tally data flags depth (i + 1) hi rows bins
   )
@@ -377,73 +863,21 @@ let radix :
   bytes -> u32 -> u32 -> u32 -> u32 -> bool -> mut (vec row) -> mut (vec row) ->
     () / fail bounds, state, diverge :=
   | data flags lo hi depth flipped rows spare
-    when hi - lo < 24
-      ∨ 63 < depth
-      ∨ (decide_bool (flags & 1 = 1) ∧ (hi - lo < 48 ∨ decide_bool (depth = 4))) -> (
-        merge_sort data flags depth lo hi rows spare;
-        finish flipped lo hi rows spare
-      )
+    when hi - lo < 48 ∨ decide_bool (depth = 4) -> (
+      merge_sort data flags depth lo hi rows spare;
+      finish flipped lo hi rows spare
+    )
   | data flags lo hi depth flipped rows spare -> (
-    let first      := rows[lo];
-    let next_depth := match flags & 1 with
-      | 0 -> common data first.start depth (first.stop - first.start) (lo + 1) hi rows
-      | _ -> depth;
-    let at   := first.start + next_depth;
-    let mode := match flags & 1 with
-      | 0 when 48 ≤ hi - lo ∧ at + 1 < first.stop -> (
-        let mask := ((u32 data[at] << 8) | u32 data[at + 1]) & 0xf0f0;
-        match pairs data next_depth mask (lo + 1) hi rows with
-          | true  -> (flags | 8)
-          | false -> flags
-      )
-      | _                                         -> flags;
     let bins := mut (stack.array u32 257);
-    tally data mode next_depth lo hi rows bins;
-    match bins[digit flags next_depth rows[lo].key] with
-      | n when n = hi - lo -> (
-        match flags & 1 with
-          // One lexical bucket after the common prefix means every row ended.
-          | 0 -> finish flipped lo hi rows spare
-          | _ -> radix data flags lo hi (depth + 1) flipped rows spare
-      )
+    tally data flags depth lo hi rows bins;
+    match bins[digit flags depth rows[lo].key] with
+      | n when n = hi - lo -> radix data flags lo hi (depth + 1) flipped rows spare
       | _ -> (
         let limit := prefix 0 lo hi bins;
-        scatter flags next_depth lo hi rows spare bins;
-        let last := next_depth + (mode >> 3);
-        groups data flags last 0 lo limit (¬flipped) bins spare rows
+        scatter flags depth lo hi rows spare bins;
+        groups data flags depth 0 lo limit (¬flipped) bins spare rows
       )
   )
-
-let common :
-  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> ref (vec row) ->
-    u32 / fail bounds, diverge :=
-  | data base depth limit i hi rows when i < hi ∧ depth < limit -> (
-    let item := rows[i];
-    let stop := u32.least (item.stop - item.start) limit;
-    let a    := data[base + depth];
-    let b    := data[item.start + depth];
-    let n    := match depth < stop ∧ decide_bool (a = b) with
-      | true  -> shared data base item.start (depth + 1) stop
-      | false -> depth;
-    common data base depth n (i + 1) hi rows
-  )
-  | _ _ _ limit _ _ _ -> limit
-
-let shared : bytes -> u32 -> u32 -> u32 -> u32 -> u32 / fail bounds, diverge :=
-  | data base start i limit when i + 3 < limit -> (
-    let b := word data (start + i);
-    match word data (base + i) with
-      | a when a = b -> shared data base start (i + 4) limit
-      | _            -> shared data base start i (i + 3)
-  )
-  | data base start i limit when i < limit     -> (
-    let a := data[base  + i];
-    let b := data[start + i];
-    match a with
-      | _ when a = b -> shared data base start (i + 1) limit
-      | _            -> i
-  )
-  | _ _ _ i _ -> i
 
 let groups :
   bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> ref (array u32 257) ->
@@ -453,8 +887,6 @@ let groups :
     match hi - lo with
       | 0 -> ()
       | 1 -> finish flipped lo hi rows spare
-      | _ when decide_bool (k = 0) ∧ decide_bool (flags & 1 = 0) ->
-        finish flipped lo hi rows spare
       | _ -> radix data flags lo hi (depth + 1) flipped rows spare;
     groups data flags depth (k + 1) hi limit flipped bins rows spare
   )
@@ -517,16 +949,6 @@ let merge :
       )
   )
   | _ _ _ _ _ _ _ _ _ _ -> ()
-
-let compare_lines : bytes -> row -> row -> u32 -> bool / fail bounds, diverge :=
-  | data x y depth when x.start + depth + 3 < x.stop ∧ y.start + depth + 3 < y.stop -> (
-    let a := word data (x.start + depth);
-    let b := word data (y.start + depth);
-    match a with
-      | _ when a = b -> compare_lines data x y (depth + 4)
-      | _            -> a < b
-  )
-  | data x y depth -> lexical data (x.start + depth) (y.start + depth)
 
 let lexical : bytes -> u32 -> u32 -> bool / fail bounds, diverge :=
   | data i j -> (
@@ -656,11 +1078,10 @@ let numeric : bytes -> row -> row -> ordering / fail bounds, diverge :=
     | order -> order
 
 let before : bytes -> u32 -> u32 -> row -> row -> bool / fail bounds, diverge :=
-  | data flags _ x y when flags & 1 = 1 -> (
+  | data flags _ x y -> (
     match numeric data x y with
       | less    -> true
       | greater -> false
       | equal when flags & 4 = 4 -> false
       | equal -> lexical data x.start y.start
   )
-  | data _ depth x y -> compare_lines data x y depth
