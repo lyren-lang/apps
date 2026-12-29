@@ -30,9 +30,10 @@ Unsupported scripts and input errors return status 2. LF separates lines.
 Other bytes are preserved, including CR and an unterminated final line.
 
 Input arrives in 64 KiB blocks. A single global literal substitution,
-literal deletion or quiet literal print can search all the complete lines
-in a block together. The scanner examines eight bytes at a time for the
-first byte of a literal or the next LF. Partial lines and scripts that depend
-on earlier edits use two reusable line buffers. Output is batched per block. Commands,
-partial lines and expanded output must fit a 32 MiB arena. Line numbers
-use 32 bits.
+literal deletion or quiet literal print can search all the complete lines in
+a block together. The scanner examines eight bytes at a time for the first
+byte of a literal or the next LF. The editor reads complete lines directly
+from the input block until the first successful substitution. Two reusable
+buffers hold partial lines and successive edits. Output is batched per
+block. Commands, partial lines and expanded output must fit a 32 MiB arena.
+Line numbers use 32 bits.

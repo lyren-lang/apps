@@ -373,29 +373,42 @@ let emit : bytes -> bool -> mut output -> () / alloc, fail oom, state :=
       )
   )
 
+// Keep reading the same slice until a substitution changes the line.
+// A non-zero result resumes at the next command using the new buffer.
+let scan :
+  ref (vec command) -> u32 -> u32 -> bool -> bool -> bytes -> mut (vec u8) ->
+    mut output -> u32 / alloc, fail oom, state, diverge :=
+  | cmds i n quiet lf line dst out when i < vec.len cmds -> (
+    match selected cmds[i] n line with
+      | false -> scan cmds (i + 1) n quiet lf line dst out
+      | true  -> match cmds[i].op with
+        | 100 -> 0
+        | 112 -> (
+          emit line lf out;
+          scan cmds (i + 1) n quiet lf line dst out
+        )
+        | _   -> (
+          vec.truncate 0 dst;
+          match replace cmds[i] line (
+            str.bytes (string.view cmds[i].needle.prefix)
+          ) 0 0 dst with
+            | true  -> i + 1
+            | false -> scan cmds (i + 1) n quiet lf line dst out
+        )
+  )
+  | _ _ _ false lf line _ out -> (
+    emit line lf out;
+    0
+  )
+  | _ _ _ true _ _ _ _ -> 0
+
 let edit :
   ref (vec command) -> u32 -> u32 -> bool -> bool -> mut (vec u8) -> mut (vec u8) ->
     mut output -> () / alloc, fail oom, state, diverge :=
-  | cmds i n quiet lf current spare out when i < vec.len cmds -> (
-    match selected cmds[i] n (vec.view current) with
-      | false -> edit cmds (i + 1) n quiet lf current spare out
-      | true  -> match cmds[i].op with
-        | 100 -> ()
-        | 112 -> (
-          emit (vec.view current) lf out;
-          edit cmds (i + 1) n quiet lf current spare out
-        )
-        | _   -> (
-          vec.truncate 0 spare;
-          match replace cmds[i] (vec.view current) (
-            str.bytes (string.view cmds[i].needle.prefix)
-          ) 0 0 spare with
-            | true  -> edit cmds (i + 1) n quiet lf spare   current out
-            | false -> edit cmds (i + 1) n quiet lf current spare   out
-        )
-  )
-  | _ _ _ false lf current _ out -> emit (vec.view current) lf out
-  | _ _ _ true _ _ _ _           -> ()
+  | cmds i n quiet lf current spare out ->
+    match scan cmds i n quiet lf (vec.view current) spare out with
+      | 0    -> ()
+      | next -> edit cmds next n quiet lf spare current out
 
 let buffers := (
   line   : vec u8,
@@ -408,16 +421,25 @@ let chunk :
   bytes -> u32 -> ref (vec command) -> bool -> mut buffers ->
     () / alloc, fail oom, state, diverge :=
   | data i cmds quiet buf when i < slice.len data -> (
-    let end := next_byte data i 10;
-    put (span data i end) buf.line;
+    let end  := next_byte data i 10;
+    let line := span data i end;
     match end with
       | k when k < slice.len data -> (
-        edit cmds 0 buf.number quiet true buf.line buf.spare buf.out;
+        let _ := match vec.len buf.line with
+          | 0 -> (
+            match scan cmds 0 buf.number quiet true line buf.spare buf.out with
+              | 0    -> ()
+              | next -> edit cmds next buf.number quiet true buf.spare buf.line buf.out
+          )
+          | _ -> (
+            put line buf.line;
+            edit cmds 0 buf.number quiet true buf.line buf.spare buf.out
+          );
         buf.number := buf.number + 1;
         vec.truncate 0 buf.line;
         chunk data (end + 1) cmds quiet buf
       )
-      | _                         -> ()
+      | _                         -> put line buf.line
   )
   | _ _ _ _ _ -> ()
 
