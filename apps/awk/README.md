@@ -33,18 +33,22 @@ Literal field lookup counts separators in one pass and returns a slice of
 the record. Whitespace splitting skips runs separately. Decimal conversion
 checks the prefix and final digit against the 63-bit magnitude limit before
 multiplication, without dividing for each digit. An unconditional sum over
-one column with a non-digit literal separator reads the field while locating
-the record boundary. END still sees the complete final record.
+one column with a non-digit literal separator looks for both the field and
+the line ending in the same 32 bytes. Each separator starts a new field,
+including adjacent separators. The first line feed caps the field position,
+so a missing column cannot take its value from a later record. Longer rows
+and short tails use byte scans for unresolved positions. END still sees
+the complete final record.
 
 Conversion starts in 32 bits. Once the prefix reaches 429496729, another
 digit may require a wider integer. Conversion continues from that point
 with the same checked 63-bit magnitude limit.
 
 For unconditional column sums, non-empty digit prefixes below that threshold
-gather in a 32-bit partial sum, so most records need no 64-bit arithmetic. The
-partial sum joins the checked 64-bit accumulator before any other value and at
-the end of input. It only holds non-negative values, so delaying the addition
-does not change which inputs overflow.
+gather in a 32-bit partial sum. This saves a checked 64-bit addition on most
+records. The partial sum joins the checked 64-bit accumulator before any
+other value and at the end of input. It only holds non-negative values, so
+delaying the addition does not change which inputs overflow.
 
 The general conversion path handles signs, leading whitespace, empty fields
 and long digit sequences. It also handles an addition that would overflow

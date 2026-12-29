@@ -147,6 +147,39 @@ class AwkTests(unittest.TestCase):
             b"0\n", "-F", "\n", "{s+=$2} END{print s}", data=b"5\n8\n13\n21\n"
         )
 
+    def test_column_starts_and_line_feeds_at_each_byte_of_a_block(self):
+        # A later row can have a column that is missing in the first row.
+        records = []
+        for offset in range(65):
+            pad = b"\xff" * offset
+            records.extend((pad, pad + b"|7|90", pad + b"||5", pad + b"|-3|6"))
+        records.extend((b"|" * 32 + b"999", b"end|+5|19"))
+        data = b"\n".join(records)
+        for end, expected in (("s", 65 * 4 + 5), ("NR", len(records)), ("$3", 19)):
+            with self.subTest(end=end):
+                self.check_output(
+                    f"{expected}\n".encode(),
+                    "-F|",
+                    "{s+=$2} END{print " + end + "}",
+                    data=data,
+                )
+        self.check_output(b"999\n", "-F|", "{s+=$33} END{print s}", data=data)
+        self.check_output(b"0\n", "-F|", "{s+=$4294967295} END{print s}", data=data)
+
+    def test_column_masks_distinguish_adjacent_bytes(self):
+        # The byte after a separator may differ from it only in bit zero.
+        rows = [b"x" * n + b"|}|8\n\v|9|4\n" for n in range(34)]
+        self.check_output(b"408\n", "-F|", "{s+=$3} END{print s}", data=b"".join(rows))
+        for end in (b"\n", b""):
+            with self.subTest(end=end):
+                self.check_output(
+                    b"0\n",
+                    "-F",
+                    "\n",
+                    "{s+=$2} END{print s}",
+                    data=b"13\n" * 32 + b"89" + end,
+                )
+
     def test_decimal_width_and_non_digits(self):
         for value in (
             b"4294967289",

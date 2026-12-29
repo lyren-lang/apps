@@ -4,7 +4,7 @@ let env.core.(
   effect.(attempt, diverge, fail, state),
   failure.(oom),
   mem.(alloc, arena, mut, ref),
-  num.(i64, u8, u32),
+  num.(i64, u8, u32, u64),
   option.(none, some),
   result.(err, ok),
   text.(bytes, str, string),
@@ -441,19 +441,87 @@ let seek : bytes -> u32 -> u8 -> u32 -> u32 / diverge :=
   // With at most one byte left, the next field can only start at the record end.
   | b i _ _ -> line_end b i
 
-let column_number : bytes -> u32 -> u8 -> (i64, u32) / fail problem, diverge :=
-  | b i sep when i < slice.len b -> (
-    match b[i] with
-      | 10 -> (0, i)
-      | c when 48 ≤ c ∧ c ≤ 57 -> small_digits b (i + 1) (u32 c - 48)
-      | _ -> (
-        let j := line_end b i;
-        match j with
-          | _ when i ≤ j ∧ j ≤ slice.len b -> (integer (field b[i..j] 0 sep 1), j)
-          | _                              -> fail overflow
-      )
+let load_word : u8 -> u8 -> u8 -> u8 -> u8 -> u8 -> u8 -> u8 -> u64 :=
+  | a b c d e f g h -> (
+    let low  := u32 a | (u32 b << 8) | (u32 c << 16) | (u32 d << 24);
+    let high := u32 e | (u32 f << 8) | (u32 g << 16) | (u32 h << 24);
+    u64 low | (u64 high << 32)
   )
-  | _ i _ -> (0, i)
+
+// Test every byte independently, including adjacent separators. The set
+// bits of the multiplier move bit 7 of byte k to bit k of the top byte.
+let pack : u64 -> u32 :=
+  | x -> (
+    let low  := 0x7f7f7f7f7f7f7f7f;
+    let miss := ((x & low) + low) | x;
+    let hits := (miss ^ 0x8080808080808080) & 0x8080808080808080;
+    u32 ((hits * 0x0002040810204081) >> 56)
+  )
+
+// A borrow can mark a neighbour after the first line feed. Only the
+// first set bit of the line mask is used.
+let breaks : u64 -> u32 :=
+  | word -> (
+    let x    := word ^ 0x0a0a0a0a0a0a0a0a;
+    let hits := (x - 0x0101010101010101)
+      & (x ^ 0x8080808080808080)
+      & 0x8080808080808080;
+    u32 ((hits * 0x0002040810204081) >> 56)
+  )
+
+let separators : u64 -> u64 -> u64 -> u64 -> u64 -> u32 :=
+  | key a b c d -> (
+    pack (
+      a ^ key
+    ) | (pack (b ^ key) << 8) | (pack (c ^ key) << 16) | (pack (d ^ key) << 24)
+  )
+
+// Multiplying a single set bit by a de Bruijn sequence gives a unique
+// five-bit index. Store the positions as printable bytes offset by 48.
+let first_bit : u32 -> u32 :=
+  | bits -> (
+    let index := ((bits & (0 - bits)) * 0x077cb531) >> 27;
+    let table := str.bytes "01L2M>H3NFD?IA48OK=GEC@7J<B6;5:9";
+    match index with
+      | _ when index < slice.len table -> u32 table[index] - 48
+      | _                              -> 32
+  )
+
+let skip_fields : u32 -> u32 -> u32 :=
+  | n starts when 1 < n ∧ 0 < starts -> skip_fields (n - 1) (starts & (starts - 1))
+  | _ starts -> starts
+
+let bounds : bytes -> u32 -> u8 -> u32 -> (u32, u32) / diverge :=
+  | src i sep target when i < slice.len src -> (
+    let data := src[i..slice.len src];
+    match slice.len data with
+      | n when 31 < n -> (
+        let a := load_word
+          data[0] data[1] data[2] data[3] data[4] data[5] data[6] data[7];
+        let b := load_word
+          data[8] data[9] data[10] data[11] data[12] data[13] data[14] data[15];
+        let c := load_word
+          data[16] data[17] data[18] data[19] data[20] data[21] data[22] data[23];
+        let d := load_word
+          data[24] data[25] data[26] data[27] data[28] data[29] data[30] data[31];
+        let lf := breaks a | (breaks b << 8) | (breaks c << 16) | (breaks d << 24);
+        let fs := separators (u64 sep * 0x0101010101010101) a b c d;
+        // A separator at byte 31 starts a field outside this block.
+        let selected := skip_fields target (1 | (fs << 1));
+        match lf with
+          | 0 -> (
+            let start := match selected with
+              | 0 -> seek src i sep target
+              | _ -> i + first_bit selected;
+            (start, line_end src (i + 32))
+          )
+          // An absent column starts at the line end, even if the block
+          // also contains field starts from a later record.
+          | _ -> (i + first_bit (selected | lf), i + first_bit lf)
+      )
+      | _             -> (seek src i sep target, line_end src i)
+  )
+  | _ i _ _ -> (i, i)
 
 let flush : i64 -> u32 -> i64 / fail problem :=
   | sum 0    -> sum
@@ -466,15 +534,19 @@ let reduce :
   ref program -> bytes -> u8 -> u32 -> u32 -> u32 -> i64 -> u32 -> u32 ->
     () / io, fail problem, diverge :=
   | p b sep target i nr sum part last when i < slice.len b -> (
-    let start := seek b i sep target;
+    let (start, end) := bounds b i sep target;
     let (n, stop) := prefix b start 0;
     match n with
       | _ when start < stop ∧ n < 429496729 ∧ part ≤ 0xffffffff - n ->
-        reduce p b sep target (line_end b stop + 1) (nr + 1) sum (part + n) i
+        reduce p b sep target (end + 1) (nr + 1) sum (part + n) i
       | _ -> (
-        let (x, end) := column_number b start sep;
-        let next := plus (flush sum part) x;
-        reduce p b sep target (line_end b end + 1) (nr + 1) next 0 i
+        match end with
+          | _ when start ≤ end ∧ end ≤ slice.len b -> (
+            let x    := integer (field b[start..end] 0 sep 1);
+            let next := plus (flush sum part) x;
+            reduce p b sep target (end + 1) (nr + 1) next 0 i
+          )
+          | _                                      -> fail overflow
       )
   )
   | p b sep _ i nr sum part last -> rows p b sep i nr (flush sum part) (0 < nr) last
