@@ -26,11 +26,13 @@ scanner looks for the first LF in each group of eight bytes. Lexical
 comparisons read four bytes at a time within each record. Both handle
 the remaining bytes individually.
 
-A stable radix sort alternates between two record tables, skipping common
-prefixes and copying a finished group back only if it ends in the spare
-table. It partitions lexical groups from 24 records and numeric groups
-from 48. Stable insertion sort handles short runs, with merge sort for
-larger runs below the radix threshold or beyond the depth limit.
+A stable radix sort alternates between two record tables. It skips the common
+prefix of a lexical group before counting buckets. Once the counts cover all
+records in the group, the remaining buckets are empty. The sort copies a
+finished group back only if it ends in the spare table. It partitions lexical
+groups from 24 records and numeric groups from 48. Stable insertion sort
+handles short runs, with merge sort for larger runs below the radix threshold
+or beyond the depth limit.
 
 For plain integers with a single spelling per value, lsort can keep a
 count and one input slice per key. Numeric order follows the table keys.
