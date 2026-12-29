@@ -4,7 +4,7 @@ let env.core.(
   effect.(diverge, fail, state),
   failure.(oom),
   mem.(alloc, arena, mut, ref),
-  num.(u8, u32),
+  num.(u8, u32, u64),
   option.(none, some),
   result.(err, ok, result),
   text.(bytes, str, string),
@@ -50,11 +50,41 @@ let part : bytes -> u32 -> u32 -> string :=
     | ok s  -> "${s}"
     | err _ -> ""
 
+let half : u8 -> u8 -> u8 -> u8 -> u32 :=
+  | a b c d -> (u32 a | (u32 b << 8) | (u32 c << 16) | (u32 d << 24))
+
 let next_byte : bytes -> u32 -> u8 -> u32 :=
+  | data i mark when i < slice.len data ->
+    locate (slice.len data - i) data[i..slice.len data] i (
+      u64 mark * 0x0101010101010101
+    )
+  | data _ _ -> slice.len data
+
+// In little-endian order a borrow may mark a later byte as well,
+// but the first set high bit always belongs to a match.
+let locate : u32 -> bytes -> u32 -> u64 -> u32 :=
+  | left data i pattern when 7 < left ∧ 7 < slice.len data -> (
+    let a    := half data[0] data[1] data[2] data[3];
+    let b    := half data[4] data[5] data[6] data[7];
+    let x    := (u64 a | (u64 b << 32)) ^ pattern;
+    let mask := (x - 0x0101010101010101)
+      & (x ^ 0xffffffffffffffff)
+      & 0x8080808080808080;
+    match mask with
+      | 0 -> locate (left - 8) data[8..slice.len data] (i + 8) pattern
+      | _ -> (
+        // A one in byte k shifts k to the top byte of this sequence.
+        let first := (mask & (0 - mask)) >> 7;
+        i + u32 (((first * 0x0001020304050607) >> 56) & 7)
+      )
+  )
+  | _ data i pattern -> i + short data 0 (u8 (pattern & 255))
+
+let short : bytes -> u32 -> u8 -> u32 :=
   | data i mark when i < slice.len data -> (
     match data[i] with
       | c when c = mark -> i
-      | _               -> next_byte data (i + 1) mark
+      | _               -> short data (i + 1) mark
   )
   | data _ _ -> slice.len data
 
@@ -379,6 +409,86 @@ let chunk :
   )
   | _ _ _ _ _ -> ()
 
+let line_start : bytes -> u32 -> u32 :=
+  | data i when 0 < i ∧ i ≤ slice.len data -> (
+    match data[i - 1] with
+      | 10 -> i
+      | _  -> line_start data (i - 1)
+  )
+  | _ _ -> 0
+
+// Once a line matches, its remaining occurrences must not select it again.
+let filter_lines :
+  bytes -> u32 -> bytes -> bool -> mut (vec u8) ->
+    () / alloc, fail oom, state, diverge :=
+  | data start key keep dst -> (
+    let at := seek data start key;
+    match at with
+      | i when i < slice.len data -> (
+        let first := line_start data at;
+        let stop  := next_byte data (at + slice.len key) 10 + 1;
+        let _     := match keep with
+          | true  -> put (span data first stop)  dst
+          | false -> put (span data start first) dst;
+        filter_lines data stop key keep dst
+      )
+      | _ when keep = false -> put (span data start (slice.len data)) dst
+      | _                   -> ()
+  )
+
+let within_line : bytes -> bool :=
+  | key -> decide_bool ((0 < slice.len key) ∧ (next_byte key 0 10 = slice.len key))
+
+let independent : ref command -> bool -> bool :=
+  | cmd quiet when cmd.first = 0 -> (
+    let address := str.bytes (string.view cmd.address);
+    match cmd.op with
+      | 100 when quiet = false -> within_line address
+      | 112 when quiet = true  -> within_line address
+      | 115
+        when (quiet = false)
+          ∧ (cmd.global = true)
+          ∧ (cmd.needle.capture = false)
+          ∧ (slice.len address = 0) ->
+            within_line (str.bytes (string.view cmd.needle.prefix))
+      | _ -> false
+  )
+  | _ _ -> false
+
+// A literal without LF cannot cross a line boundary. Process only complete
+// lines together so that the ordinary editor still owns both partial ends.
+let block :
+  bytes -> ref (vec command) -> bool -> mut buffers ->
+    () / alloc, fail oom, state, diverge :=
+  | data cmds quiet buf
+    when (0 < vec.len cmds)
+      ∧ (vec.len cmds = 1)
+      ∧ (independent cmds[0] quiet = true) -> (
+        let last := line_start data (slice.len data);
+        match last with
+          | 0 -> chunk data 0 cmds quiet buf
+          | _ -> (
+            let first := match vec.len buf.line with
+              | 0 -> 0
+              | _ -> next_byte data 0 10 + 1;
+            chunk (span data 0 first) 0 cmds quiet buf;
+            let lines := span data first last;
+            let _     := match cmds[0].op with
+              | 115 -> (
+                let key := str.bytes (string.view cmds[0].needle.prefix);
+                match replace cmds[0] lines key 0 0 buf.out.data with
+                  | true  -> ()
+                  | false -> put lines buf.out.data
+              )
+              | _   -> (
+                let key := str.bytes (string.view cmds[0].address);
+                filter_lines lines 0 key quiet buf.out.data
+              );
+            chunk data last cmds quiet buf
+          )
+      )
+  | data cmds quiet buf -> chunk data 0 cmds quiet buf
+
 let flush : mut output -> result () io_error / io, state :=
   | out when 0 < vec.len out.data -> (
     match write_output (vec.view out.data) with
@@ -403,7 +513,7 @@ let read_chunks :
       flush buf.out
     )
     | ok _ -> (
-      chunk (vec.view data) 0 cmds quiet buf;
+      block (vec.view data) cmds quiet buf;
       vec.truncate 0 data;
       match flush buf.out with
         | err cause -> err cause

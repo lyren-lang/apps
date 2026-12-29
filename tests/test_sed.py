@@ -74,6 +74,44 @@ class SedTests(unittest.TestCase):
             self.check_output(["-n", "2p", path], b"", b"\n")
         self.check_output(["-n", "65537p"], b"\n" * 65536 + b"last", b"last")
 
+    def test_complete_lines_between_partial_blocks(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "lines"
+            for offset in (65534, 65535, 65536, 65537):
+                with self.subTest(offset=offset):
+                    first = b"x" * offset + b"abab\r\n"
+                    middle = b"\n\x00\xff\nab\nzabab\n" * 5500
+                    data = first + middle + b"ab"
+                    path.write_bytes(data)
+                    self.check_output(
+                        ["s/ab/<&>/g", path], b"", data.replace(b"ab", b"<ab>")
+                    )
+                    self.check_output(["/ab/d", path], b"", b"\n\x00\xff\n" * 5500)
+                    self.check_output(
+                        ["-n", "/ab/p", path],
+                        b"",
+                        first + b"ab\nzabab\n" * 5500 + b"ab",
+                    )
+
+    def test_first_hit_in_each_byte_position(self):
+        for offset in range(8):
+            with self.subTest(offset=offset):
+                first = b"x" * offset + b"a\x60ab\x00\xffab\n"
+                last = "燕abc\n".encode()
+                data = first + b"miss\n" + last
+                self.check_output(["s/ab/Z/g"], data, data.replace(b"ab", b"Z"))
+                self.check_output(["/ab/d"], data, b"miss\n")
+                self.check_output(["-n", "/ab/p"], data, first + last)
+
+    def test_literal_edits_respect_line_boundaries(self):
+        data = b"a\nb\n\nabab\nab"
+        self.check_output(["s/a\nb/X/g"], data, data)
+        self.check_output(["/a\nb/d"], data, data)
+        self.check_output(["-n", "/a\nb/p"], data, b"")
+        self.check_output(["s/ab//g"], data, b"a\nb\n\n\n")
+        self.check_output(["s/ab/X/"], data, b"a\nb\n\nXab\nX")
+        self.check_output(["/ab/p"], data, b"a\nb\n\nabab\nabab\nab\nab")
+
     def test_invalid_input(self):
         cases = [
             ([], "no script specified"),
