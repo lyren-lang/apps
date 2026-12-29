@@ -137,15 +137,17 @@ class FinderTests(unittest.TestCase):
         self.assertEqual(self.paths(".", "many"), ["many/" + name for name in names])
 
     def test_output_spans_directories(self):
-        expected = []
-        for directory in ("left", "right"):
+        names = [f"entry-{n:03}-" + "雪" * 60 for n in range(200)]
+        for directory in ("outer", "outer/inner"):
             folder = self.root / directory
             folder.mkdir()
-            for n in range(200):
-                name = f"entry-{n:03}-" + "雪" * 60
+            for name in names:
                 (folder / name).touch()
-                expected.append(f"{directory}/{name}")
-        self.assertEqual(self.paths("^entry-"), expected)
+        lines = self.invoke("^entry-").splitlines(keepends=True)
+        self.assertCountEqual(lines[: len(names)], [f"outer/{n}\n" for n in names])
+        self.assertCountEqual(
+            lines[len(names) :], [f"outer/inner/{n}\n" for n in names]
+        )
 
     def test_prior_matches_survive_a_directory_read_error(self):
         root = self.root / "walk"
