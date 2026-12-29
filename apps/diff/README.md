@@ -15,13 +15,19 @@ Unified output is the default, with three context lines. Set the count with
 timestamps. Names in headers must fit on one line. Use `--` before paths
 beginning with a dash. A single dash reads standard input.
 
-For unified output, ldiff indexes line starts and builds a Bloom filter
-for each file. The fingerprint includes the line break when present.
-A missing bit proves that the line cannot occur on the other side.
-If all remaining lines match byte for byte in order, that alignment is
-the only shortest one. A collision can only make ldiff check more lines
-or fall back to Lyren's `env.std.text.diff.unified`, which also handles
-ambiguous repeated lines.
+For unified output, ldiff indexes line starts in the old text and checks
+unchanged runs against the new text in blocks of up to eight lines.
+It stores offsets in the new text only for insertion runs.
+
+A Bloom filter records which old lines may be present. A separate filter
+tracks possible repeats once the first one is seen. Each filter has up to
+262,144 64-bit words. A fingerprint includes the line break when present.
+Inserted lines must be absent from the old text. A deleted line that occurs
+only once in the old text cannot match a retained line. For a possible repeat, ldiff
+builds a second filter on demand to check for absence from the new text.
+If all retained lines match byte for byte in order, that alignment is the
+only shortest one. Collisions can only force extra checks or a fallback
+to Lyren's `env.std.text.diff.unified` for ambiguous alignments.
 
 Both inputs, the indexes and the patch must fit in memory. Comparing very different
 texts can be expensive. When several shortest edits exist, Lyren can pick
