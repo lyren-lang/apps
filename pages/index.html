@@ -10,7 +10,7 @@
   color-scheme: light dark;
   --paper:#f7f8fa; --ink:#161a29; --muted:#596277; --line:#dee3eb; --panel:white;
   --tint:#eef0fb; --accent:#4e47bd; --lyren:#0369a1; --blood:#be3a50; --baseline:#949bae; --other:#475569;
-  --lyren-bg:#e0f2fe; --blood-bg:#ffe4e6; --other-bg:#f1f5f9;
+  --lyren-bg:#e0f2fe; --blood-bg:#ffe4e6; --other-bg:#e2e8f0;
   --win:#15803d; --win-bg:#dcfce7; --loss:#b91c1c; --loss-bg:#fee2e2;
   --mono:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace;
 }
@@ -18,7 +18,7 @@
   :root {
     --paper:#10121a; --ink:#eceef6; --muted:#a6afc2; --line:#2d3245; --panel:#191d29;
     --tint:#252840; --accent:#a5b4fc; --lyren:#38bdf8; --blood:#fb7185; --baseline:#8691aa; --other:#94a3b8;
-    --lyren-bg:#0c2d42; --blood-bg:#3f1420; --other-bg:#222838;
+    --lyren-bg:#0c3550; --blood-bg:#4c1524; --other-bg:#2a3142;
     --win:#4ade80; --win-bg:#123322; --loss:#f87171; --loss-bg:#3c1618;
   }
 }
@@ -86,21 +86,22 @@ select{max-width:210px}
 .pill-rival{background:var(--other-bg);color:var(--other)}
 .pill-win{background:var(--win-bg);color:var(--win);font-family:var(--mono)}
 .pill-loss{background:var(--loss-bg);color:var(--loss);font-family:var(--mono)}
-.measure{gap:11px;min-height:25px;font-size:12.5px}
-.measure.is-fastest .label{color:var(--ink);font-weight:720}
-.measure.is-fastest .time{font-weight:750;color:var(--ink)}
-.measure:not(.is-fastest) .fill{opacity:.38;height:7px}
-.measure:not(.is-fastest) .label,.measure:not(.is-fastest) .time{opacity:.78}
-.rank{flex:0 0 22px;height:18px;border-radius:5px;display:inline-flex;align-items:center;justify-content:center;font-size:10.5px;font-weight:760;font-family:var(--mono);background:var(--other-bg);color:var(--muted)}
-.rank.top{background:var(--win-bg);color:var(--win)}
-.label{flex:0 0 88px;color:var(--muted);text-overflow:ellipsis;white-space:nowrap;overflow:hidden}
+.measure{gap:10px;min-height:26px;font-size:12.5px}
+.label{flex:0 0 112px;padding:1px 8px;border-radius:6px;color:var(--muted);text-overflow:ellipsis;white-space:nowrap;overflow:hidden;font-weight:500}
+.measure.is-fastest .label{font-weight:750}
+.measure.is-fastest .label-lyren{background:var(--lyren-bg);color:var(--lyren);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--lyren) 45%,transparent)}
+.measure.is-fastest .label-blood{background:var(--blood-bg);color:var(--blood);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--blood) 45%,transparent)}
+.measure.is-fastest .label-rival{background:var(--other-bg);color:var(--ink);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--other) 45%,transparent)}
+.measure.is-fastest .time{font-weight:760;color:var(--ink)}
+.measure:not(.is-fastest) .fill{opacity:.35;height:7px}
+.measure:not(.is-fastest) .time{opacity:.72}
 .track{flex:1;min-width:25px;display:flex;align-items:center}
 .fill{display:block;min-width:2px;height:10px;border-radius:3px;background:var(--other)}
 .lyren{background:var(--lyren)}
 .blood{background:var(--blood)}
 .baseline{background:var(--baseline)}
 .time{flex:0 0 88px;text-align:right;font-family:var(--mono)}
-.delta{flex:0 0 68px;text-align:right;font-family:var(--mono);font-size:11.5px;color:var(--muted)}
+.delta{flex:0 0 64px;text-align:right;font-family:var(--mono);font-size:11.5px;color:var(--muted)}
 .delta.top{color:var(--win);font-weight:700}
 .mad{flex:0 0 72px;text-align:right;font-family:var(--mono);font-size:11.5px;color:var(--muted)}
 .chevron{color:var(--muted);font-size:20px;justify-self:end}
@@ -131,11 +132,11 @@ footer a{white-space:nowrap}
   .case>summary{padding:14px 12px;grid-template-columns:1fr 16px;gap:8px}
   .chevron{grid-column:2;grid-row:1}
   .series{grid-column:1/-1}
-  .measure{gap:6px;font-size:11.5px;min-height:23px}
-  .label{flex-basis:68px}.time{flex-basis:72px}.delta{flex-basis:54px}
+  .measure{gap:6px;font-size:11.5px;min-height:24px}
+  .label{flex-basis:86px;padding:1px 5px}.time{flex-basis:72px}.delta{flex-basis:52px}
   .extra{margin:0 12px 12px;font-size:12px}
 }
-@media(max-width:380px){.brand span{display:none}.rank{display:none}}
+@media(max-width:380px){.brand span{display:none}}
 </style>
 </head>
 <body>
@@ -158,11 +159,11 @@ footer a{white-space:nowrap}
 <select aria-label="Suite" id="group"><option value="">All suites</option></select>
 <select aria-label="Winner filter" id="outcome">
 <option value="">All outcomes</option>
-<option value="lyren-fastest">Lyren fastest (#1)</option>
+<option value="lyren-fastest">Lyren fastest</option>
 <option value="beats-blood">Lyren beats Blood</option>
 <option value="behind-blood">Blood faster than Lyren</option>
-<option value="blood-fastest">Blood fastest (#1)</option>
-<option value="rival-fastest">Reference fastest (#1)</option>
+<option value="blood-fastest">Blood fastest</option>
+<option value="rival-fastest">Reference fastest</option>
 </select>
 <select aria-label="Sort order" id="sort">
 <option value="suite">Sort: Suite order</option>
@@ -175,7 +176,7 @@ footer a{white-space:nowrap}
 </div>
 <p class="meta" id="context" aria-live="polite"></p>
 <details class="meta" id="reading"><summary>How to read these results</summary>
-<p>Within every workload, implementations are ranked <b>fastest first (#1)</b>. The full-brightness bar is the fastest; slower bars are dimmed and show their slowdown multiple relative to #1. The green/red badge under each workload shows <code>Blood / Lyren</code> (&gt; 1.00× means Lyren beats Blood). Click any row for exact commands, MADs, CPU details and raw JSON.</p>
+<p>Every workload keeps the <b>same fixed order (Lyren → Blood → Reference)</b> for easy vertical scanning. The fastest implementation is highlighted with a colored label pill, full-brightness bar, bold time and <code>fastest</code> tag; slower bars are dimmed and show their multiple relative to the fastest. Click any row for exact commands, MADs, CPU details and raw JSON.</p>
 <p>@@NOTES@@</p>
 </details>
 <div id="results"></div>
@@ -212,14 +213,13 @@ function format(value) {
   return value.toFixed(value < 1 ? 3 : 2);
 }
 function analyze(row) {
-  const ranked = [...row.values].sort((a, b) => a.ms - b.ms);
-  const fastest = ranked[0];
+  const fastest = row.values.reduce((best, cur) => (cur.ms < best.ms ? cur : best), row.values[0]);
   const lyren = row.values.find(v => v.kind === 'lyren');
   const blood = row.values.find(v => v.kind === 'blood');
   const rival = row.values.find(v => v.kind === 'rival');
   const vsBlood = lyren && blood ? blood.ms / lyren.ms : null;
   const vsRival = lyren && rival ? rival.ms / lyren.ms : null;
-  return { ranked, fastest, lyren, blood, rival, vsBlood, vsRival };
+  return { fastest, lyren, blood, rival, vsBlood, vsRival };
 }
 function geomean(nums) {
   if (!nums.length) return 1;
@@ -250,7 +250,7 @@ function renderSummary(rows) {
     c.append(el('div', 'card-label', title), el('div', 'card-value ' + (valueCls || ''), value), el('div', 'card-sub', sub));
     box.append(c);
   };
-  addCard('Fastest overall (#1)', 'Lyren ' + lyrenTop + ' / ' + total, 'Blood ' + bloodTop + ' · Reference ' + rivalTop, 'lyren-text');
+  addCard('Fastest overall', 'Lyren ' + lyrenTop + ' / ' + total, 'Blood ' + bloodTop + ' · Reference ' + rivalTop, 'lyren-text');
   addCard('Lyren beats Blood', beatsBlood + ' / ' + total, 'Geomean Blood / Lyren: ' + geomean(bloodRatios).toFixed(2) + '×', beatsBlood * 2 >= total ? 'win-text' : '');
   addCard('Lyren beats Reference', beatsRival + ' / ' + total, 'Geomean Ref / Lyren: ' + geomean(rivalRatios).toFixed(2) + '×', 'win-text');
   const sample = rows[0];
@@ -263,7 +263,7 @@ function draw(row) {
   name.append(el('b', '', row.group + '/' + row.name));
   const badges = el('div', 'badges');
   const winKind = info.fastest.kind === 'lyren' ? 'pill-lyren' : info.fastest.kind === 'blood' ? 'pill-blood' : 'pill-rival';
-  badges.append(el('span', 'pill ' + winKind, '#1 ' + info.fastest.name));
+  badges.append(el('span', 'pill ' + winKind, '★ ' + info.fastest.name));
   if (info.vsBlood !== null) {
     const faster = info.vsBlood >= 1;
     badges.append(el('span', 'pill ' + (faster ? 'pill-win' : 'pill-loss'), info.vsBlood.toFixed(2) + '× vs Blood'));
@@ -271,13 +271,14 @@ function draw(row) {
   name.append(badges);
   const extra = el('div', 'extra');
   extra.append(el('p', '', row.cpu + ' · ' + row.runs + ' timed runs · ' + row.warmups + ' warm-up(s)'));
-  const max = Math.max(...info.ranked.map(v => v.ms));
+  const max = Math.max(...row.values.map(v => v.ms));
   const min = info.fastest.ms;
-  info.ranked.forEach((value, idx) => {
-    const isTop = idx === 0;
+  // Keep fixed order (Lyren -> Blood -> Reference) and highlight the fastest label & bar.
+  for (const value of row.values) {
+    const isTop = value === info.fastest;
     const measure = el('span', 'measure' + (isTop ? ' is-fastest' : ''));
-    const rank = el('span', 'rank' + (isTop ? ' top' : ''), '#' + (idx + 1));
-    const label = el('span', 'label', value.name + (value.note ? ' †' : ''));
+    const labelText = (isTop ? '★ ' : '') + value.name + (value.note ? ' †' : '');
+    const label = el('span', 'label label-' + value.kind, labelText);
     label.title = value.name;
     const track = el('span', 'track'), fill = el('span', 'fill ' + value.kind);
     fill.style.width = Math.max(1.5, 100 * value.ms / max) + '%';
@@ -285,15 +286,15 @@ function draw(row) {
     const ratio = value.ms / min;
     const deltaText = isTop ? 'fastest' : ratio.toFixed(2) + '×';
     const delta = el('span', 'delta' + (isTop ? ' top' : ''), deltaText);
-    measure.append(rank, label, track, el('span', 'time', format(value.ms) + ' ms'), delta, el('span', 'mad', '± ' + format(value.mad)));
+    measure.append(label, track, el('span', 'time', format(value.ms) + ' ms'), delta, el('span', 'mad', '± ' + format(value.mad)));
     series.append(measure);
-    const details = ['#' + (idx + 1) + ' ' + value.name + ' · ' + value.ms.toFixed(3) + ' ± ' + value.mad.toFixed(3) + ' ms'];
-    if (!isTop) details.push(ratio.toFixed(2) + '× slower than #1');
+    const details = [(isTop ? '★ ' : '') + value.name + ' · ' + value.ms.toFixed(3) + ' ± ' + value.mad.toFixed(3) + ' ms'];
+    if (!isTop) details.push(ratio.toFixed(2) + '× slower than fastest');
     if (value.instructions != null) details.push(value.instructions.toLocaleString('en-GB') + ' instructions');
     if (value.note) details.push('† ' + value.note);
     extra.append(el('p', 'muted', details.join(' · ')));
     if (value.command) extra.append(el('code', '', value.command));
-  });
+  }
   if (row.note) extra.append(el('p', 'muted', row.note));
   extra.append(link('Raw measurements ↗', row.raw));
   const arrow = el('span', 'chevron', '›'); arrow.setAttribute('aria-hidden', 'true');
@@ -340,7 +341,7 @@ function render() {
     for (const [title, entries] of groups) {
       const area = el('section', 'section'), head = el('div', 'row'), list = el('div', 'results');
       const groupWins = entries.filter(r => analyze(r).fastest.kind === 'lyren').length;
-      head.append(el('h2', '', title), el('span', 'muted', 'Lyren #1 in ' + groupWins + '/' + entries.length));
+      head.append(el('h2', '', title), el('span', 'muted', 'Lyren fastest in ' + groupWins + '/' + entries.length));
       entries.forEach(r => list.append(draw(r)));
       area.append(head, list); results.append(area);
     }
@@ -355,7 +356,7 @@ function render() {
     sorted.forEach(r => list.append(draw(r)));
     area.append(list); results.append(area);
   }
-  byId('context').textContent = rows.length + ' of ' + report.rows.length + ' workloads · Ranked fastest (#1) first inside each workload · Shorter bright bar is faster';
+  byId('context').textContent = rows.length + ' of ' + report.rows.length + ' workloads · Fixed order (Lyren → Blood → Reference) · Colored label pill & bright bar mark the fastest';
   byId('none').hidden = rows.length !== 0;
   if (location.protocol === 'https:') {
     url.searchParams.set('os', os);
