@@ -207,7 +207,7 @@ def svg(data):
     host = data["host"]
     total = len(data["cases"])
     wins, beats_blood, beats_rival = scorecard(data["cases"])
-    width = 1160
+    width = 1190
     header_height = 176
     row_height = 52
     height = header_height + row_height * total + 38
@@ -331,10 +331,10 @@ def svg(data):
             x, 162, name, f'fill="{colour}" text-anchor="end" font-weight="700"'
         )
     yield label(
-        1058, 162, "vs Blood", 'text-anchor="end" font-weight="600" fill="#334155"'
+        1056, 162, "vs Blood", 'text-anchor="end" font-weight="600" fill="#334155"'
     )
     yield label(
-        1136, 162, "Ref CLI", 'text-anchor="end" font-weight="600" fill="#334155"'
+        1166, 162, "Ref CLI", 'text-anchor="end" font-weight="600" fill="#334155"'
     )
 
     bar_x = 344
@@ -395,13 +395,13 @@ def svg(data):
         ratio_fill = "#15803d" if ratio >= 1.0 else "#b91c1c"
         ratio_weight = "700" if ratio >= 1.0 else "600"
         yield label(
-            1058,
+            1056,
             y + 31,
             f"{ratio:.2f}×",
             f'fill="{ratio_fill}" text-anchor="end" font-family="monospace" font-weight="{ratio_weight}"',
         )
         yield label(
-            1136,
+            1166,
             y + 31,
             row["rival"],
             'text-anchor="end" fill="#475569" font-size="13"',
