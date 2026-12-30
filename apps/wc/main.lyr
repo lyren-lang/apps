@@ -392,6 +392,22 @@ let nl_chunk32 :
   has avx2 -> u32 -> simd u8 32 -> simd u8 32 -> simd u8 32 -> simd u8 32 -> bytes ->
     (u32, bytes) :=
   | _ 0 a0 a1 a2 a3 data -> (sum32 a0 + sum32 a1 + sum32 a2 + sum32 a3, data)
+  | p steps a0 a1 a2 a3 data when 256 ≤ slice.len data -> (
+    let nl   := simd.splat 32 (u8 10);
+    let one  := simd.splat 32 (u8 1);
+    let zero := simd.splat 32 (u8 0);
+    let c0   := select_lanes (simd.eq (simd.load data[0..32])    nl) one zero;
+    let c1   := select_lanes (simd.eq (simd.load data[32..64])   nl) one zero;
+    let c2   := select_lanes (simd.eq (simd.load data[64..96])   nl) one zero;
+    let c3   := select_lanes (simd.eq (simd.load data[96..128])  nl) one zero;
+    let c4   := select_lanes (simd.eq (simd.load data[128..160]) nl) one zero;
+    let c5   := select_lanes (simd.eq (simd.load data[160..192]) nl) one zero;
+    let c6   := select_lanes (simd.eq (simd.load data[192..224]) nl) one zero;
+    let c7   := select_lanes (simd.eq (simd.load data[224..256]) nl) one zero;
+    nl_chunk32 p (steps - 1) (a0 + c0 + c4) (a1 + c1 + c5) (a2 + c2 + c6) (
+      a3 + c3 + c7
+    ) data[256..slice.len data]
+  )
   | p steps a0 a1 a2 a3 data when 128 ≤ slice.len data -> (
     let nl   := simd.splat 32 (u8 10);
     let one  := simd.splat 32 (u8 1);
@@ -409,7 +425,7 @@ let nl_chunk32 :
 let nl_loop32 : has avx2 -> u32 -> bytes -> u32 / diverge :=
   | p n data when 128 ≤ slice.len data -> (
     let z := simd.splat 32 (u8 0);
-    let (add, rest) := nl_chunk32 p 255 z z z z data;
+    let (add, rest) := nl_chunk32 p 127 z z z z data;
     nl_loop32 p (n + add) rest
   )
   | _ n data -> tail_lines 0 n data
