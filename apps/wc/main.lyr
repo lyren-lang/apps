@@ -489,7 +489,28 @@ let words_chunk32 :
   has avx2 -> u32 -> simd u8 32 -> simd u8 32 -> simd u8 32 -> u32 -> u64 -> bytes ->
     (u32, u64, bytes) :=
   | _ 0 sp nine five count carry data -> (count, carry, data)
-  | p steps sp nine five count carry data when 64 ≤ slice.len data -> (
+  | p steps sp nine five count carry data when 128 ≤ slice.len data -> (
+    let v0 := simd.load data[0..32];
+    let v1 := simd.load data[32..64];
+    let v2 := simd.load data[64..96];
+    let v3 := simd.load data[96..128];
+    let m0 := simd.or (simd.eq v0 sp) (simd.lt_u (v0 - nine) five);
+    let m1 := simd.or (simd.eq v1 sp) (simd.lt_u (v1 - nine) five);
+    let m2 := simd.or (simd.eq v2 sp) (simd.lt_u (v2 - nine) five);
+    let m3 := simd.or (simd.eq v3 sp) (simd.lt_u (v3 - nine) five);
+    let white0  : u64 := u64 (simd.bitmask m0) | (u64 (simd.bitmask m1) << 32);
+    let white1  : u64 := u64 (simd.bitmask m2) | (u64 (simd.bitmask m3) << 32);
+    let nonws0  : u64 := ~white0;
+    let starts0 : u64 := nonws0 & ~((nonws0 << 1) | carry);
+    let mid     : u64 := (nonws0 >> 63) & 1;
+    let nonws1  : u64 := ~white1;
+    let starts1 : u64 := nonws1 & ~((nonws1 << 1) | mid);
+    let next    : u64 := (nonws1 >> 63) & 1;
+    words_chunk32 p (steps - 1) sp nine five (
+      count + u64.count_ones starts0 + u64.count_ones starts1
+    ) (next) data[128..slice.len data]
+  )
+  | p steps sp nine five count carry data when 64 ≤ slice.len data  -> (
     let v0 := simd.load data[0..32];
     let v1 := simd.load data[32..64];
     let m0 := simd.or (simd.eq v0 sp) (simd.lt_u (v0 - nine) five);
@@ -507,8 +528,8 @@ let words_chunk32 :
 let words_loop32 :
   has avx2 -> simd u8 32 -> simd u8 32 -> simd u8 32 -> u32 -> u64 -> bytes ->
     (u32, bool) / diverge :=
-  | p sp nine five n carry data when 64 ≤ slice.len data -> (
-    let (add, next_carry, rest) := words_chunk32 p 255 sp nine five 0 carry data;
+  | p sp nine five n carry data when 128 ≤ slice.len data -> (
+    let (add, next_carry, rest) := words_chunk32 p 127 sp nine five 0 carry data;
     words_loop32 p sp nine five (n + add) next_carry rest
   )
   | _ _ _ _ n carry data -> tail_words 0 n (decide_bool (carry = 1)) data
