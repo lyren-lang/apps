@@ -18,6 +18,7 @@ let
     };
   compiler = pinned.compiler or (pkgs.callPackage (source "lyren" + "/package.nix") { });
   blood-src = pinned.blood-src or (source "blood-src");
+  bcow-src = pinned.bcow-src or (source "bcow-src");
 
   files = path: extensions: lib.fileset.fileFilter (file: lib.any file.hasExt extensions) path;
   sources = lib.fileset.toSource {
@@ -33,6 +34,7 @@ let
       ./.github/repository.json
       (files ./scripts [ "py" ])
       ./vendor/blood
+      ./vendor/bcow
       (files ./.github/workflows [ "yml" ])
       (files ./apps [
         "lyr"
@@ -137,6 +139,7 @@ in
         ]
       }
       cd ${sources}
+      BLOOD_SOURCE=${blood-src} BCOW_SOURCE=${bcow-src} ${pkgs.python3}/bin/python3 -B -E -s bench/build.py
       ${pkgs.ruff}/bin/ruff check --no-cache bench tests pages scripts
       ${pkgs.ruff}/bin/ruff format --no-cache --check bench tests pages scripts
       ${pkgs.nixfmt}/bin/nixfmt --check flake.nix package.nix nix/blacksmith.nix

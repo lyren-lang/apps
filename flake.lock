@@ -1,5 +1,18 @@
 {
   "nodes": {
+    "bcow-src": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1798468971,
+        "narHash": "sha256-wokcc5PvBlYLUMNDl4SerIqzePMeINnaXDqxbzxl83M=",
+        "type": "tarball",
+        "url": "https://codeload.github.com/vilmerfrost/bcow/tar.gz/aa6dc9384a54d14578baeac2a9197cfb1d3430e1"
+      },
+      "original": {
+        "type": "tarball",
+        "url": "https://codeload.github.com/vilmerfrost/bcow/tar.gz/aa6dc9384a54d14578baeac2a9197cfb1d3430e1"
+      }
+    },
     "blood-src": {
       "flake": false,
       "locked": {
@@ -46,6 +59,7 @@
     },
     "root": {
       "inputs": {
+        "bcow-src": "bcow-src",
         "blood-src": "blood-src",
         "lyren": "lyren"
       }

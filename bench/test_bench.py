@@ -12,7 +12,14 @@ from pathlib import Path
 from unittest.mock import patch
 from xml.etree import ElementTree
 
-from build import PROJECT, TOOLCHAIN, baseline_sources, inventory
+from build import (
+    NOTICES,
+    PROJECT,
+    TOOLCHAIN,
+    baseline_sources,
+    inventory,
+    verify_snapshot,
+)
 from cases import CASES
 from cli import arguments
 from compare_runners import pair
@@ -102,6 +109,39 @@ class Comparison(unittest.TestCase):
                         self.assertRaisesRegex(ValueError, f"{role} returned"),
                     ):
                         measure(case, None, bins(case), expected, 6, 1)
+
+    def test_licences_and_notices_must_match_the_locked_source(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            source, copy = root / "source", root / "copy"
+            for package in (source, copy):
+                (package / "apps").mkdir(parents=True)
+                (package / "apps" / "entry").write_bytes(b"app")
+                for name in NOTICES:
+                    (package / name).write_bytes(name.encode() + b"\n")
+
+            def check():
+                verify_snapshot(source, copy, "apps", NOTICES)
+
+            check()
+            for name in NOTICES:
+                with self.subTest(name=name):
+                    notice = copy / name
+                    notice.write_bytes(b"changed")
+                    with self.assertRaisesRegex(ValueError, name):
+                        check()
+                    notice.unlink()
+                    with self.assertRaisesRegex(ValueError, name):
+                        check()
+                    notice.symlink_to(source / name)
+                    with self.assertRaisesRegex(ValueError, name):
+                        check()
+                    notice.unlink()
+                    notice.write_bytes((source / name).read_bytes())
+                    check()
+            (copy / "apps" / "entry").chmod(0o755)
+            with self.assertRaisesRegex(ValueError, "entry"):
+                check()
 
     def test_vendor_links_are_not_input_files(self):
         with tempfile.TemporaryDirectory() as d:

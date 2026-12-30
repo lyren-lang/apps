@@ -7,11 +7,17 @@
     flake = false;
   };
 
+  inputs.bcow-src = {
+    url = "tarball+https://codeload.github.com/vilmerfrost/bcow/tar.gz/aa6dc9384a54d14578baeac2a9197cfb1d3430e1";
+    flake = false;
+  };
+
   outputs =
     {
       self,
       lyren,
       blood-src,
+      bcow-src,
       ...
     }:
     let
@@ -30,7 +36,7 @@
             revision = self.rev or "dirty";
             pinned = {
               compiler = lyren.packages.${system}.lyren;
-              inherit blood-src;
+              inherit blood-src bcow-src;
             };
           };
         in

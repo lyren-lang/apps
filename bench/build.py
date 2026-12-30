@@ -33,15 +33,22 @@ def inventory(root):
     }
 
 
+def verify_snapshot(source, copy, tree, files):
+    expected = {name: signature(source / name) for name in map(Path, files)}
+    expected.update(
+        (Path(tree) / path, detail) for path, detail in inventory(source / tree).items()
+    )
+    actual = inventory(copy)
+    for path in sorted(actual.keys() | expected.keys()):
+        if actual.get(path) != expected.get(path):
+            raise ValueError(
+                f"vendored {copy.name}/{path} differs from the locked source"
+            )
+
+
 def prepare_blood(work):
     source = Path(os.environ["BLOOD_SOURCE"])
-    if VENDOR.is_symlink():
-        raise ValueError("Expected a directory for the Blood snapshot")
-    if inventory(source / "apps") != inventory(VENDOR / "apps"):
-        raise ValueError("vendored apps differ from the locked Blood source")
-    for name in NOTICES:
-        if signature(source / name) != signature(VENDOR / name):
-            raise ValueError(f"vendored {name} differs from the locked Blood source")
+    verify_snapshot(source, VENDOR, "apps", NOTICES)
 
     workspace = work / "blood"
     workspace.mkdir()
@@ -137,4 +144,14 @@ def tests(bins, tools):
         check=True,
         timeout=300,
         env=dict(os.environ, LYREN_APPS_BIN=str(bins), LC_ALL="C"),
+    )
+
+
+if __name__ == "__main__":
+    verify_snapshot(Path(os.environ["BLOOD_SOURCE"]), VENDOR, "apps", NOTICES)
+    verify_snapshot(
+        Path(os.environ["BCOW_SOURCE"]),
+        PROJECT / "vendor" / "bcow",
+        "src",
+        ("LICENSE", "README.md", "package.blood"),
     )

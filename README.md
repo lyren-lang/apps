@@ -82,3 +82,11 @@ In the C locale a character is one byte. For `wc -m` on the non-empty regular lo
 ## Blood source and licences
 
 [The complete Blood apps tree](vendor/blood/apps) was copied from [anomalyco/blood at 3f40e349e167](https://github.com/anomalyco/blood/tree/3f40e349e167a8a4a0abe419c70c60bb938cefe0/apps). The build checks its file contents and executable bits against that revision and builds from the copy. Blood's original [MIT licence](vendor/blood/LICENSE), [third-party notices](vendor/blood/THIRD-PARTY-NOTICES.md) and [Unicode licence](vendor/blood/UNICODE-LICENSE.txt) accompany it unchanged. They apply to the corresponding upstream material.
+
+The separate [bcow 0.1.0 reference](vendor/bcow) comes from
+[vilmerfrost/bcow at aa6dc9384a54](https://github.com/vilmerfrost/bcow/tree/aa6dc9384a54d14578baeac2a9197cfb1d3430e1).
+It preserves the package manifest, README, complete source tree and
+[original MIT licence](vendor/bcow/LICENSE) from the bcow contributors.
+`nix run .#check` checks both copies against their locked upstream sources.
+bcow is a library with a C11 bridge for native copy-on-write operations.
+It has no CLI workload and contributes no timing or score.
