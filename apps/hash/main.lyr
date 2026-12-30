@@ -3312,6 +3312,62 @@ let vector_late_avx2 :
     simd.store d state[112..120];
   )
 
+let copy_lane :
+  slice u8 8192 -> u32 -> u32 -> mut (array u32 128) -> () / state, diverge :=
+  | data base k msgs when k < 8 ∧ base ≤ 8128 -> (
+    msgs[0 + k] := little data[base] data[base + 1] data[base + 2] data[base + 3];
+    msgs[8 + k] := little data[base + 4] data[base + 5] data[base + 6] data[base + 7];
+    msgs[16 + k] := little data[
+      base + 8
+    ] data[base + 9] data[base + 10] data[base + 11];
+    msgs[24 + k] := little data[
+      base + 12
+    ] data[base + 13] data[base + 14] data[base + 15];
+    msgs[32 + k] := little data[
+      base + 16
+    ] data[base + 17] data[base + 18] data[base + 19];
+    msgs[40 + k] := little data[
+      base + 20
+    ] data[base + 21] data[base + 22] data[base + 23];
+    msgs[48 + k] := little data[
+      base + 24
+    ] data[base + 25] data[base + 26] data[base + 27];
+    msgs[56 + k] := little data[
+      base + 28
+    ] data[base + 29] data[base + 30] data[base + 31];
+    msgs[64 + k] := little data[
+      base + 32
+    ] data[base + 33] data[base + 34] data[base + 35];
+    msgs[72 + k] := little data[
+      base + 36
+    ] data[base + 37] data[base + 38] data[base + 39];
+    msgs[80 + k] := little data[
+      base + 40
+    ] data[base + 41] data[base + 42] data[base + 43];
+    msgs[88 + k] := little data[
+      base + 44
+    ] data[base + 45] data[base + 46] data[base + 47];
+    msgs[96 + k] := little data[
+      base + 48
+    ] data[base + 49] data[base + 50] data[base + 51];
+    msgs[104 + k] := little data[
+      base + 52
+    ] data[base + 53] data[base + 54] data[base + 55];
+    msgs[112 + k] := little data[
+      base + 56
+    ] data[base + 57] data[base + 58] data[base + 59];
+    msgs[120 + k] := little data[
+      base + 60
+    ] data[base + 61] data[base + 62] data[base + 63];
+    copy_lane data (base + 1024) (k + 1) msgs
+  )
+  | _ _ _ _ -> ()
+
+let vector_words_lit :
+  slice u8 8192 -> u32 -> mut (array u32 128) -> () / state, diverge :=
+  | data at msgs when at ≤ 960 -> copy_lane data at 0 msgs
+  | _ _ _ -> ()
+
 let vector_block_avx2 :
   has avx2 -> vec8 -> vec8 -> vec8 -> mut (array u32 128) -> ref (array u32 128) ->
     () / state :=
@@ -3345,28 +3401,18 @@ let vector_block_avx2 :
   )
 
 let vector_blocks_avx2 :
-  has avx2 -> slice u8 1024 -> slice u8 1024 -> slice u8 1024 -> slice u8 1024 ->
-    slice u8 1024 -> slice u8 1024 -> slice u8 1024 -> slice u8 1024 -> u32 -> vec8 ->
-    vec8 -> mut (array u32 128) -> mut (array u32 128) -> () / state, diverge :=
-  | proof c0 c1 c2 c3 c4 c5 c6 c7 at lo hi state msgs
-    when at < 4294967168 ∧ at + 64 ≤ 1024 -> (
-      let b0 := c0[at..at + 64];
-      let b1 := c1[at..at + 64];
-      let b2 := c2[at..at + 64];
-      let b3 := c3[at..at + 64];
-      let b4 := c4[at..at + 64];
-      let b5 := c5[at..at + 64];
-      let b6 := c6[at..at + 64];
-      let b7 := c7[at..at + 64];
-      vector_words b0 b1 b2 b3 b4 b5 b6 b7 0 0 msgs;
-      let flags := match at with
-        | 0   -> simd.splat 8 (u32 1)
-        | 960 -> simd.splat 8 (u32 2)
-        | _   -> simd.splat 8 (u32 0);
-      vector_block_avx2 proof lo hi flags state msgs;
-      vector_blocks_avx2 proof c0 c1 c2 c3 c4 c5 c6 c7 (at + 64) lo hi state msgs
-    )
-  | _ _ _ _ _ _ _ _ _ _ _ _ _ _ -> ()
+  has avx2 -> slice u8 8192 -> u32 -> vec8 -> vec8 -> mut (array u32 128) ->
+    mut (array u32 128) -> () / state, diverge :=
+  | proof data at lo hi state msgs when at ≤ 960 -> (
+    vector_words_lit data at msgs;
+    let flags := match at with
+      | 0   -> simd.splat 8 (u32 1)
+      | 960 -> simd.splat 8 (u32 2)
+      | _   -> simd.splat 8 (u32 0);
+    vector_block_avx2 proof lo hi flags state msgs;
+    vector_blocks_avx2 proof data (at + 64) lo hi state msgs
+  )
+  | _ _ _ _ _ _ _ -> ()
 
 let vector_leaf_avx2 :
   has avx2 -> slice u8 8192 -> u64 -> array u32 64 / state, diverge :=
@@ -3407,7 +3453,7 @@ let vector_leaf_avx2 :
     simd.store (simd.splat 8 initial[5]) state[40..48];
     simd.store (simd.splat 8 initial[6]) state[48..56];
     simd.store (simd.splat 8 initial[7]) state[56..64];
-    vector_blocks_avx2 proof c0 c1 c2 c3 c4 c5 c6 c7 0 lo hi state msgs;
+    vector_blocks_avx2 proof data 0 lo hi state msgs;
     let flat : array u32 64 := mut [
       0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
       0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
