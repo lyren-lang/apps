@@ -579,19 +579,35 @@ let pair_scan16 : bytes -> u32 -> bytes -> simd u8 16 -> simd u8 16 -> u32 / div
   | full i key p0 p1 when i < slice.len full -> (
     let cur := full[i..slice.len full];
     match slice.len cur with
-      | n when 33 ≤ n -> (
+      | n when 65 ≤ n -> (
         let m0 := simd.and (simd.eq (simd.load cur[0..16]) p0) (
           simd.eq (simd.load cur[1..17]) p1
         );
         let m1 := simd.and (simd.eq (simd.load cur[16..32]) p0) (
           simd.eq (simd.load cur[17..33]) p1
         );
-        match simd.any (simd.or m0 m1) with
-          | false -> pair_scan16 full (i + 32) key p0 p1
+        let m2 := simd.and (simd.eq (simd.load cur[32..48]) p0) (
+          simd.eq (simd.load cur[33..49]) p1
+        );
+        let m3 := simd.and (simd.eq (simd.load cur[48..64]) p0) (
+          simd.eq (simd.load cur[49..65]) p1
+        );
+        let m01 := simd.or m0 m1;
+        let m23 := simd.or m2 m3;
+        match simd.any (simd.or m01 m23) with
+          | false -> pair_scan16 full (i + 64) key p0 p1
           | true  -> (
-            let at := match simd.any m0 with
-              | true  -> i
-              | false -> i + 16;
+            let at := match simd.any m01 with
+              | true  -> (
+                match simd.any m0 with
+                  | true  -> i
+                  | false -> i + 16
+              )
+              | false -> (
+                match simd.any m2 with
+                  | true  -> i + 32
+                  | false -> i + 48
+              );
             pair_hit16 full at key p0 p1
           )
       )
@@ -771,6 +787,68 @@ let independent : ref command -> bool -> bool :=
   )
   | _ _ -> false
 
+let overwrite_at : mut (vec u8) -> u32 -> bytes -> u32 -> () / state :=
+  | data at rhs j when j < slice.len rhs ∧ at + j < vec.len data -> (
+    data[at + j] := rhs[j];
+    overwrite_at data at rhs (j + 1)
+  )
+  | _ _ _ _ -> ()
+
+let replace_inplace32 :
+  has avx2 -> mut (vec u8) -> u32 -> u32 -> bytes -> bytes -> simd u8 32 ->
+    simd u8 32 -> () / state, diverge :=
+  | pf data start stop key rhs p0 p1 when start < stop ∧ stop ≤ vec.len data -> (
+    let view := span (vec.view data) 0 stop;
+    let at   := pair_scan32 pf view start key p0 p1;
+    match at with
+      | i when stop ≤ i -> ()
+      | _ -> (
+        overwrite_at data at rhs 0;
+        replace_inplace32 pf data (at + slice.len key) stop key rhs p0 p1
+      )
+  )
+  | _ _ _ _ _ _ _ _ -> ()
+
+let retain_tail : u32 -> u32 -> mut (vec u8) -> () / state :=
+  | start i data when 0 < start ∧ i < vec.len data ∧ start + i < vec.len data -> (
+    data[i] := data[start + i];
+    retain_tail start (i + 1) data
+  )
+  | _ _ _ -> ()
+
+let inplace_loop32 :
+  has avx2 ->
+    (u32 -> mut (vec u8) -> result u32 io_error / (alloc, fail oom, state, e)) ->
+    bytes -> bytes -> simd u8 32 -> simd u8 32 -> mut (vec u8) ->
+    result () io_error / (alloc, fail oom, state, io, diverge, e) :=
+  | pf more key rhs p0 p1 data -> match more 262144 data with
+    | err cause -> err cause
+    | ok 0 -> (
+      let len := vec.len data;
+      match len with
+        | 0 -> ok ()
+        | _ -> (
+          replace_inplace32 pf data 0 len key rhs p0 p1;
+          write_output (vec.view data)
+        )
+    )
+    | ok _ -> (
+      let last := line_start (vec.view data) (vec.len data);
+      match last with
+        | 0 -> inplace_loop32 pf more key rhs p0 p1 data
+        | _ -> (
+          replace_inplace32 pf data 0 last key rhs p0 p1;
+          match write_output (span (vec.view data) 0 last) with
+            | err cause -> err cause
+            | ok _ -> (
+              let rest := vec.len data - last;
+              retain_tail last 0 data;
+              vec.truncate rest data;
+              inplace_loop32 pf more key rhs p0 p1 data
+            )
+        )
+    )
+
 // A literal without LF cannot cross a line boundary. Process only complete
 // lines together so that the ordinary editor still owns both partial ends.
 let block :
@@ -843,7 +921,7 @@ let read_chunks :
   (u32 -> mut (vec u8) -> result u32 io_error / (alloc, fail oom, state, e)) ->
     ref (vec command) -> bool -> mut (vec u8) -> mut buffers ->
     result () io_error / (alloc, fail oom, state, io, diverge, e) :=
-  | more cmds quiet data buf -> match more 65536 data with
+  | more cmds quiet data buf -> match more 131072 data with
     | err cause -> err cause
     | ok 0 -> (
       let _ := match vec.len buf.line with
@@ -855,7 +933,7 @@ let read_chunks :
     | ok _ -> (
       block (vec.view data) cmds quiet buf;
       vec.truncate 0 data;
-      match 131072 ≤ vec.len buf.out.data with
+      match 262144 ≤ vec.len buf.out.data with
         | false -> read_chunks more cmds quiet data buf
         | true  -> match flush buf.out with
           | err cause -> err cause
@@ -867,20 +945,62 @@ let stream :
     (u32 -> mut (vec u8) -> result u32 io_error / (alloc, fail oom, state, e)) ->
     result () io_error / (alloc, fail oom, state, io, diverge, e) :=
   | cmds quiet more -> (
-    let data := mut (vec.empty_in desk ());
-    let buf  := mut (
-      buffers (
-        line  := vec.empty_in desk (),
-        spare := vec.empty_in desk (),
-        out   := output (data := vec.empty_in desk (), pending := false),
-        bulk  := match vec.len cmds with
-          | n when 0 < vec.len cmds ∧ (n = 1) -> independent cmds[0] quiet
-          | _                                 -> false,
-        hoist  := can_hoist cmds quiet,
-        number := 1
+    let data    := mut (vec.empty_in desk ());
+    let is_bulk := match vec.len cmds with
+      | n when 0 < vec.len cmds ∧ (n = 1) -> independent cmds[0] quiet
+      | _                                 -> false;
+    match is_bulk with
+      | true when 0 < vec.len cmds ∧ (cmds[0].op = 115) -> (
+        let key := str.bytes (string.view cmds[0].needle.prefix);
+        let rhs := str.bytes (string.view cmds[0].replacement);
+        match plain_rhs rhs 0 with
+          | true when 1 < slice.len key ∧ (slice.len key = slice.len rhs) -> (
+            match cpu.find avx2 with
+              | some pf ->
+                inplace_loop32 pf more key rhs (simd.splat 32 key[0]) (
+                  simd.splat 32 key[1]
+                ) data
+              | none    -> (
+                let buf := mut (
+                  buffers (
+                    line   := vec.empty_in desk (),
+                    spare  := vec.empty_in desk (),
+                    out    := output (data := vec.empty_in desk (), pending := false),
+                    bulk   := is_bulk,
+                    hoist  := can_hoist cmds quiet,
+                    number := 1
+                  )
+                );
+                read_chunks more cmds quiet data buf
+              )
+          )
+          | _ -> (
+            let buf := mut (
+              buffers (
+                line   := vec.empty_in desk (),
+                spare  := vec.empty_in desk (),
+                out    := output (data := vec.empty_in desk (), pending := false),
+                bulk   := is_bulk,
+                hoist  := can_hoist cmds quiet,
+                number := 1
+              )
+            );
+            read_chunks more cmds quiet data buf
+          )
       )
-    );
-    read_chunks more cmds quiet data buf
+      | _ -> (
+        let buf := mut (
+          buffers (
+            line   := vec.empty_in desk (),
+            spare  := vec.empty_in desk (),
+            out    := output (data := vec.empty_in desk (), pending := false),
+            bulk   := is_bulk,
+            hoist  := can_hoist cmds quiet,
+            number := 1
+          )
+        );
+        read_chunks more cmds quiet data buf
+      )
   )
 
 let file_stream :
