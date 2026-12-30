@@ -12,7 +12,9 @@ from corpus import MANIFEST
 from measure import ENV, round_order, summary
 
 HOSTS = {"linux-x86_64": ("Linux", "x86_64"), "darwin-arm64": ("Darwin", "arm64")}
-COLOURS = {"lyren": "#0369a1", "blood": "#be3a50", "rival": "#6b7280"}
+COLOURS = {"lyren": "#0369a1", "blood": "#be3a50", "rival": "#64748b"}
+BG_TINTS = {"lyren": "#e0f2fe", "blood": "#ffe4e6", "rival": "#f1f5f9"}
+ROLES = ("lyren", "blood", "rival")
 
 
 def validate(data, platform, revision, candidate=None, baseline=None):
@@ -109,17 +111,49 @@ def processor(host):
     return host["cpu"]
 
 
+def fastest_role(timings):
+    return min(ROLES, key=lambda role: ms(timings[role]))
+
+
+def role_label(role, rival):
+    if role == "rival":
+        return rival
+    return role.title()
+
+
+def scorecard(cases):
+    wins = dict.fromkeys(ROLES, 0)
+    beats_blood = 0
+    beats_rival = 0
+    for row in cases:
+        timings = row["timings"]
+        wins[fastest_role(timings)] += 1
+        if ms(timings["lyren"]) < ms(timings["blood"]):
+            beats_blood += 1
+        if ms(timings["lyren"]) < ms(timings["rival"]):
+            beats_rival += 1
+    return wins, beats_blood, beats_rival
+
+
 def table(data):
     host = data["host"]
+    total = len(data["cases"])
+    wins, beats_blood, beats_rival = scorecard(data["cases"])
     yield f"## {host['system']} {host['machine']} · {processor(host)}"
     yield ""
     yield (
+        f"Fastest overall: **Lyren {wins['lyren']}/{total}** · "
+        f"Blood {wins['blood']}/{total} · Reference {wins['rival']}/{total} "
+        f"(Lyren beats Blood {beats_blood}/{total}, beats Reference {beats_rival}/{total})."
+    )
+    yield ""
+    yield (
         f"{data['runs']} timed runs after {data['warmups']} warm-up(s). "
-        "Times are median ± MAD in ms. Lower is better."
+        "Times are median ± MAD in ms. Lower is better. Bold marks the fastest time."
     )
     yield ""
     yield f"Lyren `{data['lyren'][:12]}` · Blood {data['blood_compiler']} · Apps `{data['revision'][:12]}`"
-    fields = ["Case", "Lyren", "Blood", "Reference", "Blood / Lyren"]
+    fields = ["Case", "Fastest", "Lyren", "Blood", "Reference", "Blood / Lyren"]
     if data["candidate"]:
         fields += ["Candidate", "Lyren / candidate"]
         yield f" · Candidate `{data['candidate'][:12]}`"
@@ -128,15 +162,26 @@ def table(data):
         yield f" · Previous apps `{data['baseline'][:12]}`"
     yield ""
     yield " | ".join(fields)
-    yield " | ".join(["---", *(["---:"] * (len(fields) - 1))])
+    yield " | ".join(["---", "---", *(["---:"] * (len(fields) - 2))])
     for row in data["cases"]:
         timings = row["timings"]
-
+        winner = fastest_role(timings)
+        winner_name = role_label(winner, row["rival"])
+        lyren_text = time_cell(timings["lyren"])
+        blood_text = time_cell(timings["blood"])
+        rival_text = f"{row['rival']} {time_cell(timings['rival'])}"
+        if winner == "lyren":
+            lyren_text = f"**{lyren_text}**"
+        elif winner == "blood":
+            blood_text = f"**{blood_text}**"
+        else:
+            rival_text = f"**{rival_text}**"
         cells = [
             f"`{row['tool']}/{row['name']}`",
-            time_cell(timings["lyren"]),
-            time_cell(timings["blood"]),
-            f"{row['rival']} {time_cell(timings['rival'])}",
+            f"**{winner_name}**",
+            lyren_text,
+            blood_text,
+            rival_text,
             f"{ms(timings['blood']) / ms(timings['lyren']):.2f}×",
         ]
         if data["candidate"]:
@@ -160,68 +205,213 @@ def table(data):
 
 def svg(data):
     host = data["host"]
-    height = 179 + 49 * len(data["cases"])
+    total = len(data["cases"])
+    wins, beats_blood, beats_rival = scorecard(data["cases"])
+    width = 1160
+    header_height = 176
+    row_height = 52
+    height = header_height + row_height * total + 38
     yield (
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="{height}" '
-        f'viewBox="0 0 1040 {height}" role="img" aria-labelledby="title desc">'
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" '
+        f'viewBox="0 0 {width} {height}" role="img" aria-labelledby="title desc">'
     )
     title = "Apple silicon · macOS" if host["system"] == "Darwin" else "Linux · x86-64"
     yield f'<title id="title">{title} CLI benchmark medians</title>'
-    yield '<desc id="desc">Milliseconds per invocation. Each row has its own scale. Shorter is faster.</desc>'
-    yield '<rect width="100%" height="100%" fill="#fff" rx="12"/>'
-    yield '<g font-family="system-ui, sans-serif" fill="#172033" font-size="15">'
+    yield (
+        '<desc id="desc">Milliseconds per invocation. Each row highlights the fastest '
+        "implementation with a full-opacity bar, winner badge and bold time.</desc>"
+    )
+    yield f'<rect width="{width}" height="{height}" fill="#ffffff" rx="12"/>'
+    yield '<g font-family="system-ui, -apple-system, sans-serif" fill="#172033" font-size="14">'
 
     def label(x, y, value, attrs=""):
         return f'<text x="{x}" y="{y}" {attrs}>{escape(str(value))}</text>'
 
-    yield label(24, 36, title, 'font-size="23" font-weight="700"')
+    def pill(x, y, w, h, fill, stroke, text, text_fill, font_size=12):
+        cx = x + w / 2
+        cy = y + h / 2 + 4
+        return (
+            f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="{h / 2:.1f}" '
+            f'fill="{fill}" stroke="{stroke}" stroke-width="1"/>'
+            f'<text x="{cx:.1f}" y="{cy:.1f}" fill="{text_fill}" font-size="{font_size}" '
+            f'font-weight="700" text-anchor="middle">{escape(str(text))}</text>'
+        )
+
+    yield label(24, 36, title, 'font-size="22" font-weight="700"')
     yield label(
-        1016,
+        width - 24,
         35,
         f"{data['created'][:10]} · {data['revision'][:10]}",
-        'text-anchor="end"',
+        'text-anchor="end" fill="#475569"',
     )
     yield label(
         24,
-        62,
-        f"{host['cpu']}  ·  {data['runs']} runs  ·  median ms  ·  shorter is faster  ·  scale varies by row",
+        61,
+        f"{processor(host)}  ·  {data['runs']} runs  ·  median ms  ·  shorter is faster",
+        'fill="#475569" font-size="13"',
     )
     yield label(
         24,
-        87,
+        82,
         f"Lyren {data['lyren'][:12]}  ·  Blood {data['blood_compiler']} / {data['blood_apps'][:10]}",
+        'fill="#64748b" font-size="12.5"',
     )
-    yield '<rect y="100" width="1040" height="32" fill="#edf2f7"/>'
-    yield label(24, 121, "Command / workload", 'font-weight="600"')
-    for x, (role, colour) in zip((677, 774, 880), COLOURS.items(), strict=True):
+
+    # Top scoreboard pills so the overall winner is visible immediately.
+    yield pill(
+        24,
+        96,
+        166,
+        28,
+        BG_TINTS["lyren"],
+        "#7dd3fc",
+        f"Fastest: Lyren {wins['lyren']}/{total}",
+        COLOURS["lyren"],
+        12.5,
+    )
+    yield pill(
+        200,
+        96,
+        124,
+        28,
+        BG_TINTS["blood"],
+        "#fda4af",
+        f"Blood {wins['blood']}/{total}",
+        COLOURS["blood"],
+        12.5,
+    )
+    yield pill(
+        334,
+        96,
+        136,
+        28,
+        BG_TINTS["rival"],
+        "#cbd5e1",
+        f"Reference {wins['rival']}/{total}",
+        COLOURS["rival"],
+        12.5,
+    )
+    yield pill(
+        486,
+        96,
+        196,
+        28,
+        "#dcfce7",
+        "#86efac",
+        f"Lyren beats Blood: {beats_blood}/{total}",
+        "#15803d",
+        12.5,
+    )
+    yield pill(
+        692,
+        96,
+        214,
+        28,
+        "#f0fdf4",
+        "#bbf7d0",
+        f"Lyren beats Ref: {beats_rival}/{total}",
+        "#166534",
+        12.5,
+    )
+
+    yield f'<rect y="140" width="{width}" height="34" fill="#edf2f7"/>'
+    yield label(24, 162, "Command / workload", 'font-weight="600" fill="#334155"')
+    yield label(
+        276, 162, "Fastest", 'font-weight="600" fill="#334155" text-anchor="middle"'
+    )
+    yield label(
+        344,
+        162,
+        "Median ms (per-row scale · bright = fastest)",
+        'font-weight="600" fill="#334155" font-size="13"',
+    )
+    for x, (role, colour) in zip((784, 882, 980), COLOURS.items(), strict=True):
         name = "Reference" if role == "rival" else role.title()
         yield label(
-            x, 121, name, f'fill="{colour}" text-anchor="end" font-weight="700"'
+            x, 162, name, f'fill="{colour}" text-anchor="end" font-weight="700"'
         )
-    yield label(904, 121, "Reference CLI", 'font-weight="600"')
+    yield label(
+        1058, 162, "vs Blood", 'text-anchor="end" font-weight="600" fill="#334155"'
+    )
+    yield label(
+        1136, 162, "Ref CLI", 'text-anchor="end" font-weight="600" fill="#334155"'
+    )
+
+    bar_x = 344
+    bar_max_w = 340
+    time_xs = (784, 882, 980)
+
     for i, row in enumerate(data["cases"]):
-        y = 132 + i * 49
+        y = header_height + i * row_height
         if i % 2:
-            yield f'<rect y="{y}" width="1040" height="49" fill="#f6f8fb"/>'
+            yield f'<rect y="{y}" width="{width}" height="{row_height}" fill="#f8fafc"/>'
         timings = row["timings"]
-        maximum = max(ms(s) for s in timings.values())
-        yield label(24, y + 30, row["tool"], 'font-weight="700"')
-        yield label(79, y + 30, row["name"])
-        for j, (role, colour) in enumerate(COLOURS.items()):
-            width = 333 * ms(timings[role]) / maximum
-            yield f'<rect x="252" y="{y + 9 + 11 * j}" width="{width:.2f}" height="8" rx="2" fill="{colour}"/>'
-            value = f"{ms(timings[role]):.3f}"
-            yield label(
-                (677, 774, 880)[j],
-                y + 30,
-                value,
-                f'fill="{colour}" text-anchor="end" font-family="monospace"',
+        winner = fastest_role(timings)
+        winner_name = role_label(winner, row["rival"])
+        maximum = max(ms(timings[r]) for r in ROLES)
+
+        yield label(24, y + 31, row["tool"], 'font-weight="700"')
+        yield label(78, y + 31, row["name"], 'fill="#334155"')
+        yield pill(
+            228,
+            y + 14,
+            96,
+            24,
+            BG_TINTS[winner],
+            COLOURS[winner],
+            winner_name,
+            COLOURS[winner],
+            11.5,
+        )
+
+        for j, role in enumerate(ROLES):
+            colour = COLOURS[role]
+            val = ms(timings[role])
+            is_winner = role == winner
+            bar_w = max(2.0, bar_max_w * val / maximum)
+            bar_h = 9 if is_winner else 7
+            bar_y = y + 9 + 12 * j - (1 if is_winner else 0)
+            opacity = "1" if is_winner else "0.35"
+            yield (
+                f'<rect x="{bar_x}" y="{bar_y}" width="{bar_w:.2f}" height="{bar_h}" '
+                f'rx="2.5" fill="{colour}" opacity="{opacity}"/>'
             )
-        yield label(904, y + 30, row["rival"])
+            if is_winner:
+                yield (
+                    f'<rect x="{time_xs[j] - 84}" y="{y + 14}" width="90" height="24" '
+                    f'rx="5" fill="{BG_TINTS[role]}"/>'
+                )
+            weight = "700" if is_winner else "400"
+            t_opacity = "1" if is_winner else "0.72"
+            yield label(
+                time_xs[j],
+                y + 31,
+                f"{val:.3f}",
+                f'fill="{colour}" text-anchor="end" font-family="monospace" '
+                f'font-weight="{weight}" opacity="{t_opacity}"',
+            )
+
+        ratio = ms(timings["blood"]) / ms(timings["lyren"])
+        ratio_fill = "#15803d" if ratio >= 1.0 else "#b91c1c"
+        ratio_weight = "700" if ratio >= 1.0 else "600"
+        yield label(
+            1058,
+            y + 31,
+            f"{ratio:.2f}×",
+            f'fill="{ratio_fill}" text-anchor="end" font-family="monospace" font-weight="{ratio_weight}"',
+        )
+        yield label(
+            1136,
+            y + 31,
+            row["rival"],
+            'text-anchor="end" fill="#475569" font-size="13"',
+        )
+
     yield label(
         24,
-        height - 16,
-        "Raw samples, commands and median absolute deviations are in the JSON report.",
+        height - 14,
+        "vs Blood = Blood / Lyren (> 1.00× means Lyren is faster). Raw samples and MADs are in the JSON report.",
+        'fill="#64748b" font-size="12.5"',
     )
     yield "</g></svg>"
 

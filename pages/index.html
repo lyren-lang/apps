@@ -4,18 +4,22 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>@@TITLE@@ · Lyren benchmarks</title>
-<meta name="description" content="Measured run times on Linux and Apple silicon, with commands, compiler revisions and source data.">
+<meta name="description" content="Measured run times on Linux and Apple silicon, with winner highlights, commands, compiler revisions and source data.">
 <style>
 :root {
   color-scheme: light dark;
   --paper:#f7f8fa; --ink:#161a29; --muted:#596277; --line:#dee3eb; --panel:white;
-  --tint:#eef0fb; --accent:#4e47bd; --lyren:#6357d6; --blood:#d85b45; --baseline:#949bae; --other:#16817d;
+  --tint:#eef0fb; --accent:#4e47bd; --lyren:#0369a1; --blood:#be3a50; --baseline:#949bae; --other:#475569;
+  --lyren-bg:#e0f2fe; --blood-bg:#ffe4e6; --other-bg:#f1f5f9;
+  --win:#15803d; --win-bg:#dcfce7; --loss:#b91c1c; --loss-bg:#fee2e2;
   --mono:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace;
 }
 @media (prefers-color-scheme:dark){
   :root {
-    --paper:#10121a; --ink:#eceef6; --muted:#a6afc2; --line:#303446; --panel:#191d29;
-    --tint:#2c294d; --accent:#b3abff; --lyren:#a798ff; --blood:#fb8e75; --baseline:#8691aa; --other:#4bc8ba;
+    --paper:#10121a; --ink:#eceef6; --muted:#a6afc2; --line:#2d3245; --panel:#191d29;
+    --tint:#252840; --accent:#a5b4fc; --lyren:#38bdf8; --blood:#fb7185; --baseline:#8691aa; --other:#94a3b8;
+    --lyren-bg:#0c2d42; --blood-bg:#3f1420; --other-bg:#222838;
+    --win:#4ade80; --win-bg:#123322; --loss:#f87171; --loss-bg:#3c1618;
   }
 }
 *{box-sizing:border-box}
@@ -24,9 +28,9 @@ a{color:var(--accent);text-underline-offset:3px}
 a:hover{text-decoration-thickness:2px}
 a,button,input,select,summary{touch-action:manipulation}
 :focus-visible{outline:3px solid var(--accent);outline-offset:3px}
-.shell{max-width:1110px;padding:0 32px;margin:auto}
+.shell{max-width:1140px;padding:0 32px;margin:auto}
 header{border-bottom:1px solid var(--line);background:var(--panel)}
-nav,.row,.brand,.tabs,.toolbar,.selectors,.refs,.measure{display:flex;align-items:center}
+nav,.row,.brand,.tabs,.toolbar,.selectors,.refs,.measure,.badges{display:flex;align-items:center}
 nav{gap:34px;min-height:68px}
 nav a{text-decoration:none;color:var(--muted);font-weight:540;font-size:14px}
 nav a:hover,nav a[aria-current]{color:var(--accent)}
@@ -34,90 +38,104 @@ nav a[aria-current]{font-weight:680}
 .brand{font-size:19px;letter-spacing:-.6px;color:var(--ink);gap:10px;font-weight:750}
 .brand svg{color:var(--lyren);width:29px;height:29px}
 .repo{margin-left:auto}
-main{padding:40px 0 16px}
-.row,.toolbar{gap:14px;justify-content:space-between;flex-wrap:wrap}
-h1{font-size:clamp(30px,4.7vw,49px);line-height:1.06;margin:0 0 10px;letter-spacing:-.046em;font-weight:735}
+main{padding:36px 0 16px}
+.row,.toolbar{gap:12px;justify-content:space-between;flex-wrap:wrap}
+h1{font-size:clamp(30px,4.7vw,46px);line-height:1.06;margin:0 0 10px;letter-spacing:-.04em;font-weight:740}
 h2{font-size:17px;letter-spacing:-.015em;margin:0;overflow-wrap:anywhere}
 p{margin:0}
 #scope,.muted,.meta,footer{color:var(--muted)}
-#scope{font-size:16px;max-width:710px}
-.refs{gap:7px 22px;flex-wrap:wrap;margin:21px 0 27px;font-size:13px;color:var(--muted)}
+#scope{font-size:16px;max-width:740px}
+.refs{gap:7px 22px;flex-wrap:wrap;margin:18px 0 22px;font-size:13px;color:var(--muted)}
 code{font-family:var(--mono);font-size:.92em}
 .refs a{font-family:var(--mono);font-size:12px}
+.summary-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:0 0 22px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.card-label{font-size:12px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.03em}
+.card-value{font-size:24px;font-weight:760;letter-spacing:-.03em;margin-top:4px;line-height:1.15}
+.card-sub{font-size:12.5px;color:var(--muted);margin-top:5px}
+.card-value.lyren-text{color:var(--lyren)}
+.card-value.win-text{color:var(--win)}
 .tabs{background:var(--panel);padding:4px;border:1px solid var(--line);border-radius:10px;gap:3px}
 button,select,input{color:inherit;font:inherit;font-size:14px;cursor:pointer}
 button{background:transparent;border:none;padding:9px 15px;border-radius:7px;font-weight:600}
 button[aria-pressed=true]{background:var(--tint);color:var(--accent)}
-select,input{height:43px;padding:0 12px;border:1px solid var(--line);background:var(--panel);border-radius:8px;min-width:0}
-input{cursor:text;width:200px}
+select,input{height:41px;padding:0 11px;border:1px solid var(--line);background:var(--panel);border-radius:8px;min-width:0}
+input{cursor:text;width:190px}
 input::placeholder{color:var(--muted)}
-select{max-width:218px}
-.selectors{gap:10px}
+select{max-width:210px}
+.selectors{gap:8px;flex-wrap:wrap}
 .meta{font-size:13px;line-height:1.5}
 #context{margin-top:14px}
-#reading{border-bottom:1px solid var(--line);padding:9px 0 20px}
+#reading{border-bottom:1px solid var(--line);padding:9px 0 18px}
 #reading summary{color:var(--accent);cursor:pointer;width:fit-content}
-#reading p{max-width:790px;margin:8px 0 4px}
-.section{margin:24px 0 33px}
+#reading p{max-width:820px;margin:8px 0 4px}
+.section{margin:22px 0 30px}
 .section>.row{margin-bottom:10px;gap:6px}
 .section>.row .muted{font-size:12px}
 .results{background:var(--panel);border-radius:12px;border:1px solid var(--line);overflow:hidden}
 .case+.case{border-top:1px solid var(--line)}
-.case>summary{list-style:none;display:grid;grid-template-columns:minmax(164px,26%) minmax(0,1fr) 14px;align-items:center;gap:22px;padding:17px 20px;cursor:pointer}
+.case>summary{list-style:none;display:grid;grid-template-columns:minmax(196px,28%) minmax(0,1fr) 14px;align-items:center;gap:20px;padding:15px 18px;cursor:pointer}
 .case>summary::-webkit-details-marker{display:none}
 .case>summary:hover,.case[open]>summary{background:color-mix(in srgb,var(--tint) 48%,transparent)}
 .name{min-width:0}
-.name b,.name small{display:block;overflow-wrap:anywhere}
-.name b{font:600 14px/1.45 var(--mono)}
-.name small{font-size:12px;margin-top:5px;color:var(--muted)}
-.measure{gap:14px;min-height:24px;font-size:12.5px}
-.label{flex:0 0 102px;color:var(--muted);text-overflow:ellipsis;white-space:nowrap;overflow:hidden}
-.measure:first-child .label{color:var(--ink);font-weight:675}
-.track{flex:1;min-width:25px}
-.fill{display:block;min-width:1px;height:8px;border-radius:2px;background:var(--other)}
+.name b{display:block;font:650 14px/1.35 var(--mono);overflow-wrap:anywhere}
+.badges{gap:6px;flex-wrap:wrap;margin-top:7px}
+.pill{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;font-size:11.5px;font-weight:700;line-height:1.4;white-space:nowrap}
+.pill-lyren{background:var(--lyren-bg);color:var(--lyren)}
+.pill-blood{background:var(--blood-bg);color:var(--blood)}
+.pill-rival{background:var(--other-bg);color:var(--other)}
+.pill-win{background:var(--win-bg);color:var(--win);font-family:var(--mono)}
+.pill-loss{background:var(--loss-bg);color:var(--loss);font-family:var(--mono)}
+.measure{gap:11px;min-height:25px;font-size:12.5px}
+.measure.is-fastest .label{color:var(--ink);font-weight:720}
+.measure.is-fastest .time{font-weight:750;color:var(--ink)}
+.measure:not(.is-fastest) .fill{opacity:.38;height:7px}
+.measure:not(.is-fastest) .label,.measure:not(.is-fastest) .time{opacity:.78}
+.rank{flex:0 0 22px;height:18px;border-radius:5px;display:inline-flex;align-items:center;justify-content:center;font-size:10.5px;font-weight:760;font-family:var(--mono);background:var(--other-bg);color:var(--muted)}
+.rank.top{background:var(--win-bg);color:var(--win)}
+.label{flex:0 0 88px;color:var(--muted);text-overflow:ellipsis;white-space:nowrap;overflow:hidden}
+.track{flex:1;min-width:25px;display:flex;align-items:center}
+.fill{display:block;min-width:2px;height:10px;border-radius:3px;background:var(--other)}
 .lyren{background:var(--lyren)}
 .blood{background:var(--blood)}
 .baseline{background:var(--baseline)}
-.time{flex:0 0 101px;text-align:right;font-family:var(--mono)}
-.mad{flex:0 0 82px;text-align:right;font-family:var(--mono);color:var(--muted)}
+.time{flex:0 0 88px;text-align:right;font-family:var(--mono)}
+.delta{flex:0 0 68px;text-align:right;font-family:var(--mono);font-size:11.5px;color:var(--muted)}
+.delta.top{color:var(--win);font-weight:700}
+.mad{flex:0 0 72px;text-align:right;font-family:var(--mono);font-size:11.5px;color:var(--muted)}
 .chevron{color:var(--muted);font-size:20px;justify-self:end}
 .case[open] .chevron{transform:rotate(90deg)}
-.extra{margin:0 20px 18px;padding:15px 0 0 0;font-size:13px;overflow-wrap:anywhere;line-height:1.65}
+.extra{margin:0 20px 18px;padding:14px 0 0 0;font-size:13px;overflow-wrap:anywhere;line-height:1.65;border-top:1px dashed var(--line)}
 .extra p+p{margin-top:5px}
 .extra a{display:inline-block;margin-top:8px}
 #none{padding:35px 0}
 footer{border-top:1px solid var(--line);margin:4px 0 36px;padding:18px 0;display:flex;gap:12px 22px;flex-wrap:wrap;font-size:13px}
 footer a{white-space:nowrap}
-@media(max-width:830px){
+@media(max-width:900px){
+  .summary-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
   .shell{padding:0 20px}
   nav{gap:22px}
-  main{padding-top:30px}
-  .case>summary{gap:14px;padding:16px;grid-template-columns:minmax(136px,24%) minmax(0,1fr) 10px}
-  .measure{gap:9px;font-size:12px}
-  .label{flex-basis:80px}.time{flex-basis:88px}.mad{flex-basis:70px}
+  .case>summary{gap:14px;padding:15px;grid-template-columns:minmax(150px,27%) minmax(0,1fr) 10px}
+  .mad{display:none}
 }
 @media(max-width:650px){
-  .shell{padding:0 15px}
+  .summary-grid{grid-template-columns:1fr 1fr;gap:8px}
+  .card{padding:11px 12px}.card-value{font-size:19px}
+  .shell{padding:0 14px}
   nav{gap:13px;min-height:60px}nav a{font-size:12px}
   .brand{font-size:17px;gap:5px}.brand svg{width:22px}
-  main{padding-top:25px}
-  #scope{font-size:14px}
-  .refs{margin:17px 0 20px;gap:5px 12px;font-size:12px}
+  main{padding-top:24px}
   .tabs,.selectors{width:100%;gap:6px}
   .tabs button{flex:1;padding:8px 5px;font-size:13px}
-  input,select{flex:1;width:50%;max-width:none;height:39px;font-size:13px;padding:0 8px}
-  .toolbar{gap:9px}
-  .meta{font-size:12px}
-  .section{margin:19px 0 27px}
-  .case>summary{padding:15px 13px;grid-template-columns:1fr 16px;gap:8px}
+  input,select{flex:1;min-width:120px;max-width:none;height:38px;font-size:13px;padding:0 8px}
+  .case>summary{padding:14px 12px;grid-template-columns:1fr 16px;gap:8px}
   .chevron{grid-column:2;grid-row:1}
   .series{grid-column:1/-1}
-  .name b{font-size:13px}.name small{margin-top:2px}
-  .measure{gap:6px;font-size:11px;min-height:23px}
-  .label{flex-basis:73px}.time{flex-basis:77px}.mad{flex-basis:62px}
-  .extra{margin:0 13px 13px;font-size:12px}
+  .measure{gap:6px;font-size:11.5px;min-height:23px}
+  .label{flex-basis:68px}.time{flex-basis:72px}.delta{flex-basis:54px}
+  .extra{margin:0 12px 12px;font-size:12px}
 }
-@media(max-width:380px){.brand span{display:none}.mad{display:none}.label{flex-basis:70px}}
+@media(max-width:380px){.brand span{display:none}.rank{display:none}}
 </style>
 </head>
 <body>
@@ -133,17 +151,35 @@ footer a{white-space:nowrap}
 <p id="scope">@@INTRO@@</p>
 <div id="refs" class="refs"></div>
 <noscript><a href="@@REPO@@/tree/benchmarks">View the latest verified benchmark reports</a></noscript>
+<div id="summary" class="summary-grid" aria-label="Scoreboard summary"></div>
 <div class="toolbar">
-<div class="tabs" role="group" aria-label="Platform"><button type="button" data-os="linux">Linux x86-64</button><button type="button" data-os="macos">macOS arm64</button></div>
-<div class="selectors"><select aria-label="Suite" id="group"><option value="">All suites</option></select><input type="search" id="search" placeholder="Find a workload" aria-label="Find a workload"></div>
+<div class="tabs" id="tabs" role="group" aria-label="Platform"><button type="button" data-os="linux">Linux x86-64</button><button type="button" data-os="macos">macOS arm64</button></div>
+<div class="selectors">
+<select aria-label="Suite" id="group"><option value="">All suites</option></select>
+<select aria-label="Winner filter" id="outcome">
+<option value="">All outcomes</option>
+<option value="lyren-fastest">Lyren fastest (#1)</option>
+<option value="beats-blood">Lyren beats Blood</option>
+<option value="behind-blood">Blood faster than Lyren</option>
+<option value="blood-fastest">Blood fastest (#1)</option>
+<option value="rival-fastest">Reference fastest (#1)</option>
+</select>
+<select aria-label="Sort order" id="sort">
+<option value="suite">Sort: Suite order</option>
+<option value="best-vs-blood">Sort: Biggest Lyren win vs Blood</option>
+<option value="worst-vs-blood">Sort: Largest gap vs Blood</option>
+<option value="fastest">Sort: Fastest runtime</option>
+</select>
+<input type="search" id="search" placeholder="Find a workload" aria-label="Find a workload">
+</div>
 </div>
 <p class="meta" id="context" aria-live="polite"></p>
 <details class="meta" id="reading"><summary>How to read these results</summary>
-<p>Each bar shows median elapsed time in milliseconds. Shorter is faster. The scale resets for each workload. The ± value is the median absolute deviation (MAD). Open a row for the processor, run count, source data and comparison notes.</p>
+<p>Within every workload, implementations are ranked <b>fastest first (#1)</b>. The full-brightness bar is the fastest; slower bars are dimmed and show their slowdown multiple relative to #1. The green/red badge under each workload shows <code>Blood / Lyren</code> (&gt; 1.00× means Lyren beats Blood). Click any row for exact commands, MADs, CPU details and raw JSON.</p>
 <p>@@NOTES@@</p>
 </details>
 <div id="results"></div>
-<p id="none" hidden>No matching workloads. Try another name or suite.</p>
+<p id="none" hidden>No matching workloads. Try clearing a filter or search term.</p>
 </main>
 <footer><a href="@@REPO@@/tree/benchmarks">Latest reports ↗</a><a href="@@REPO@@/commits/benchmarks">Report history ↗</a><a href="@@REPO@@/actions">Workflow runs ↗</a><span id="snapshot"></span></footer>
 </div>
@@ -153,7 +189,7 @@ footer a{white-space:nowrap}
 const data = JSON.parse(document.getElementById('data').textContent);
 const byId = id => document.getElementById(id);
 const buttons = Array.from(document.querySelectorAll('[data-os]'));
-const filter = byId('group'), search = byId('search');
+const filter = byId('group'), outcome = byId('outcome'), sortBy = byId('sort'), search = byId('search');
 const url = new URL(location.href);
 let os = url.searchParams.get('os') === 'macos' ? 'macos' : 'linux';
 function el(tag, cls, text) {
@@ -175,93 +211,191 @@ function ref(label, value, path) {
 function format(value) {
   return value.toFixed(value < 1 ? 3 : 2);
 }
+function analyze(row) {
+  const ranked = [...row.values].sort((a, b) => a.ms - b.ms);
+  const fastest = ranked[0];
+  const lyren = row.values.find(v => v.kind === 'lyren');
+  const blood = row.values.find(v => v.kind === 'blood');
+  const rival = row.values.find(v => v.kind === 'rival');
+  const vsBlood = lyren && blood ? blood.ms / lyren.ms : null;
+  const vsRival = lyren && rival ? rival.ms / lyren.ms : null;
+  return { ranked, fastest, lyren, blood, rival, vsBlood, vsRival };
+}
+function geomean(nums) {
+  if (!nums.length) return 1;
+  return Math.exp(nums.reduce((acc, x) => acc + Math.log(x), 0) / nums.length);
+}
+function renderSummary(rows) {
+  const box = byId('summary');
+  box.replaceChildren();
+  const total = rows.length;
+  let lyrenTop = 0, bloodTop = 0, rivalTop = 0, beatsBlood = 0, beatsRival = 0;
+  const bloodRatios = [], rivalRatios = [];
+  for (const row of rows) {
+    const info = analyze(row);
+    if (info.fastest.kind === 'lyren') lyrenTop++;
+    else if (info.fastest.kind === 'blood') bloodTop++;
+    else rivalTop++;
+    if (info.vsBlood !== null) {
+      if (info.vsBlood >= 1) beatsBlood++;
+      bloodRatios.push(info.vsBlood);
+    }
+    if (info.vsRival !== null) {
+      if (info.vsRival >= 1) beatsRival++;
+      rivalRatios.push(info.vsRival);
+    }
+  }
+  const addCard = (title, value, sub, valueCls) => {
+    const c = el('div', 'card');
+    c.append(el('div', 'card-label', title), el('div', 'card-value ' + (valueCls || ''), value), el('div', 'card-sub', sub));
+    box.append(c);
+  };
+  addCard('Fastest overall (#1)', 'Lyren ' + lyrenTop + ' / ' + total, 'Blood ' + bloodTop + ' · Reference ' + rivalTop, 'lyren-text');
+  addCard('Lyren beats Blood', beatsBlood + ' / ' + total, 'Geomean Blood / Lyren: ' + geomean(bloodRatios).toFixed(2) + '×', beatsBlood * 2 >= total ? 'win-text' : '');
+  addCard('Lyren beats Reference', beatsRival + ' / ' + total, 'Geomean Ref / Lyren: ' + geomean(rivalRatios).toFixed(2) + '×', 'win-text');
+  const sample = rows[0];
+  addCard('Measured host', sample ? sample.runs + ' runs' : '—', sample ? sample.cpu : 'No workloads selected', '');
+}
 function draw(row) {
-  const item = el('details','case');
-  const line = el('summary'), name = el('span','name'), series = el('span','series');
-  name.append(el('b','',row.name), el('small','',row.scope));
-  const extra = el('div','extra');
-  extra.append(el('p','',row.cpu + ' · ' + row.runs + ' timed runs · ' + row.warmups + ' warm-up(s)'));
-  const max = Math.max(...row.values.map(v => v.ms));
-  for (const value of row.values) {
-    const measure = el('span','measure');
-    const label = el('span','label',value.name + (value.note ? ' †' : ''));
+  const info = analyze(row);
+  const item = el('details', 'case');
+  const line = el('summary'), name = el('span', 'name'), series = el('span', 'series');
+  name.append(el('b', '', row.group + '/' + row.name));
+  const badges = el('div', 'badges');
+  const winKind = info.fastest.kind === 'lyren' ? 'pill-lyren' : info.fastest.kind === 'blood' ? 'pill-blood' : 'pill-rival';
+  badges.append(el('span', 'pill ' + winKind, '#1 ' + info.fastest.name));
+  if (info.vsBlood !== null) {
+    const faster = info.vsBlood >= 1;
+    badges.append(el('span', 'pill ' + (faster ? 'pill-win' : 'pill-loss'), info.vsBlood.toFixed(2) + '× vs Blood'));
+  }
+  name.append(badges);
+  const extra = el('div', 'extra');
+  extra.append(el('p', '', row.cpu + ' · ' + row.runs + ' timed runs · ' + row.warmups + ' warm-up(s)'));
+  const max = Math.max(...info.ranked.map(v => v.ms));
+  const min = info.fastest.ms;
+  info.ranked.forEach((value, idx) => {
+    const isTop = idx === 0;
+    const measure = el('span', 'measure' + (isTop ? ' is-fastest' : ''));
+    const rank = el('span', 'rank' + (isTop ? ' top' : ''), '#' + (idx + 1));
+    const label = el('span', 'label', value.name + (value.note ? ' †' : ''));
     label.title = value.name;
-    const track = el('span','track'), fill = el('span','fill ' + value.kind);
-    fill.style.width = (100 * value.ms / max) + '%';
+    const track = el('span', 'track'), fill = el('span', 'fill ' + value.kind);
+    fill.style.width = Math.max(1.5, 100 * value.ms / max) + '%';
     track.append(fill);
-    measure.append(label,track,el('span','time',format(value.ms)+' ms'),el('span','mad','± '+format(value.mad)));
+    const ratio = value.ms / min;
+    const deltaText = isTop ? 'fastest' : ratio.toFixed(2) + '×';
+    const delta = el('span', 'delta' + (isTop ? ' top' : ''), deltaText);
+    measure.append(rank, label, track, el('span', 'time', format(value.ms) + ' ms'), delta, el('span', 'mad', '± ' + format(value.mad)));
     series.append(measure);
-    const details = [value.name + ' · ' + value.ms.toFixed(3) + ' ± ' + value.mad.toFixed(3) + ' ms'];
+    const details = ['#' + (idx + 1) + ' ' + value.name + ' · ' + value.ms.toFixed(3) + ' ± ' + value.mad.toFixed(3) + ' ms'];
+    if (!isTop) details.push(ratio.toFixed(2) + '× slower than #1');
     if (value.instructions != null) details.push(value.instructions.toLocaleString('en-GB') + ' instructions');
     if (value.note) details.push('† ' + value.note);
-    extra.append(el('p','muted',details.join(' · ')));
-    if (value.command) extra.append(el('code','',value.command));
-  }
-  if (row.note) extra.append(el('p','muted',row.note));
-  extra.append(link('Raw measurements ↗',row.raw));
-  const arrow = el('span','chevron','›'); arrow.setAttribute('aria-hidden','true');
+    extra.append(el('p', 'muted', details.join(' · ')));
+    if (value.command) extra.append(el('code', '', value.command));
+  });
+  if (row.note) extra.append(el('p', 'muted', row.note));
+  extra.append(link('Raw measurements ↗', row.raw));
+  const arrow = el('span', 'chevron', '›'); arrow.setAttribute('aria-hidden', 'true');
   line.append(name, series, arrow);
-  item.append(line,extra);
+  item.append(line, extra);
   return item;
+}
+function matchesOutcome(row) {
+  const mode = outcome.value;
+  if (!mode) return true;
+  const info = analyze(row);
+  if (mode === 'lyren-fastest') return info.fastest.kind === 'lyren';
+  if (mode === 'blood-fastest') return info.fastest.kind === 'blood';
+  if (mode === 'rival-fastest') return info.fastest.kind === 'rival';
+  if (mode === 'beats-blood') return info.vsBlood !== null && info.vsBlood >= 1;
+  if (mode === 'behind-blood') return info.vsBlood !== null && info.vsBlood < 1;
+  return true;
 }
 function render() {
   const report = data.reports[os];
   buttons.forEach(b => b.setAttribute('aria-pressed', b.dataset.os === os));
   byId('refs').replaceChildren();
-  ref('Measured',report.date);
-  ref('Lyren',data.compiler.slice(0,10),'https://github.com/ubugeeei-prod/lyren/commit/'+data.compiler);
-  ref('Blood',data.blood);
-  if (data.source) ref('Source',data.source.slice(0,9),data.repo+'/commit/'+data.source);
-  if (data.baseline) ref('Baseline',data.baseline.slice(0,10),'https://github.com/ubugeeei-prod/lyren/commit/'+data.baseline);
+  ref('Measured', report.date);
+  ref('Lyren', data.compiler.slice(0, 10), 'https://github.com/ubugeeei-prod/lyren/commit/' + data.compiler);
+  ref('Blood', data.blood);
+  if (data.source) ref('Source', data.source.slice(0, 9), data.repo + '/commit/' + data.source);
+  if (data.baseline) ref('Baseline', data.baseline.slice(0, 10), 'https://github.com/ubugeeei-prod/lyren/commit/' + data.baseline);
   const query = search.value.toLowerCase().trim();
-  const rows = report.rows.filter(r => (!filter.value || filter.value === r.group) &&
-    [r.group,r.name,r.scope,...r.values.map(v=>v.name)].join(' ').toLowerCase().includes(query));
-  const groups = new Map();
-  for (const row of rows) {
-    if (!groups.has(row.group)) groups.set(row.group,[]);
-    groups.get(row.group).push(row);
-  }
+  const rows = report.rows.filter(r =>
+    (!filter.value || filter.value === r.group) &&
+    matchesOutcome(r) &&
+    [r.group, r.name, r.scope, ...r.values.map(v => v.name)].join(' ').toLowerCase().includes(query)
+  );
+  renderSummary(rows.length ? rows : report.rows);
   const results = byId('results');
   results.replaceChildren();
-  for (const [title,entries] of groups) {
-    const area = el('section','section'), head = el('div','row'), list = el('div','results');
-    head.append(el('h2','',title),el('span','muted',entries.length + (entries.length === 1 ? ' workload' : ' workloads')));
-    entries.forEach(r=>list.append(draw(r)));
-    area.append(head,list); results.append(area);
+  const mode = sortBy.value;
+  if (mode === 'suite') {
+    const groups = new Map();
+    for (const row of rows) {
+      if (!groups.has(row.group)) groups.set(row.group, []);
+      groups.get(row.group).push(row);
+    }
+    for (const [title, entries] of groups) {
+      const area = el('section', 'section'), head = el('div', 'row'), list = el('div', 'results');
+      const groupWins = entries.filter(r => analyze(r).fastest.kind === 'lyren').length;
+      head.append(el('h2', '', title), el('span', 'muted', 'Lyren #1 in ' + groupWins + '/' + entries.length));
+      entries.forEach(r => list.append(draw(r)));
+      area.append(head, list); results.append(area);
+    }
+  } else {
+    const sorted = [...rows].sort((a, b) => {
+      const ia = analyze(a), ib = analyze(b);
+      if (mode === 'best-vs-blood') return (ib.vsBlood || 0) - (ia.vsBlood || 0);
+      if (mode === 'worst-vs-blood') return (ia.vsBlood || 0) - (ib.vsBlood || 0);
+      return ia.fastest.ms - ib.fastest.ms;
+    });
+    const area = el('section', 'section'), list = el('div', 'results');
+    sorted.forEach(r => list.append(draw(r)));
+    area.append(list); results.append(area);
   }
-  byId('context').textContent = rows.length + ' of ' + report.rows.length + ' workloads · Median ± MAD in ms · Shorter bars are faster';
+  byId('context').textContent = rows.length + ' of ' + report.rows.length + ' workloads · Ranked fastest (#1) first inside each workload · Shorter bright bar is faster';
   byId('none').hidden = rows.length !== 0;
   if (location.protocol === 'https:') {
-    url.searchParams.set('os',os);
-    if (filter.value) url.searchParams.set('group',filter.value); else url.searchParams.delete('group');
-    if (search.value) url.searchParams.set('q',search.value); else url.searchParams.delete('q');
-    history.replaceState(null,'',url);
+    url.searchParams.set('os', os);
+    if (filter.value) url.searchParams.set('group', filter.value); else url.searchParams.delete('group');
+    if (outcome.value) url.searchParams.set('outcome', outcome.value); else url.searchParams.delete('outcome');
+    if (sortBy.value !== 'suite') url.searchParams.set('sort', sortBy.value); else url.searchParams.delete('sort');
+    if (search.value) url.searchParams.set('q', search.value); else url.searchParams.delete('q');
+    history.replaceState(null, '', url);
   }
 }
-byId(data.section).setAttribute('aria-current','page');
-byId('snapshot').textContent = 'Report revision ' + data.snapshot.slice(0,10);
-for (const group of new Set(data.reports[os].rows.map(r=>r.group))) filter.add(new Option(group,group));
+byId(data.section).setAttribute('aria-current', 'page');
+byId('snapshot').textContent = 'Report revision ' + data.snapshot.slice(0, 10);
+for (const group of new Set(data.reports[os].rows.map(r => r.group))) filter.add(new Option(group, group));
 filter.value = url.searchParams.get('group') || '';
 if (filter.selectedIndex < 0) filter.selectedIndex = 0;
+outcome.value = url.searchParams.get('outcome') || '';
+if (outcome.selectedIndex < 0) outcome.selectedIndex = 0;
+sortBy.value = url.searchParams.get('sort') || 'suite';
+if (sortBy.selectedIndex < 0) sortBy.selectedIndex = 0;
 search.value = url.searchParams.get('q') || '';
-for (const button of buttons) button.onclick = () => {os = button.dataset.os; render()};
+for (const button of buttons) button.onclick = () => { os = button.dataset.os; render(); };
 filter.onchange = render;
+outcome.onchange = render;
+sortBy.onchange = render;
 search.oninput = render;
 render();
 async function checkLatest() {
   if (document.hidden || location.protocol !== 'https:') return;
   try {
-    const response = await fetch('version.json?minute='+Math.floor(Date.now()/60000), {cache:'no-store'});
+    const response = await fetch('version.json?minute=' + Math.floor(Date.now() / 60000), { cache: 'no-store' });
     if (!response.ok) return;
     const next = (await response.json()).snapshot;
     if (/^[a-f0-9]{40}$/.test(next) && next !== data.snapshot && next !== url.searchParams.get('report')) {
-      url.searchParams.set('report',next);
+      url.searchParams.set('report', next);
       location.replace(url);
     }
   } catch { /* The embedded results remain usable offline. */ }
 }
-document.addEventListener('visibilitychange',checkLatest);
-setInterval(checkLatest,300000);
+document.addEventListener('visibilitychange', checkLatest);
+setInterval(checkLatest, 300000);
 checkLatest();
 </script>
 </body>
