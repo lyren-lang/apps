@@ -571,15 +571,120 @@ let sum_prefix : bytes -> u32 -> (u32, u32) :=
     match (digits | (word + 0x46464646)) & 0x80808080 with
       | 0 -> (
         let pairs := ((digits * 2561) >> 8) & 0x00ff00ff;
-        prefix b (i + 4) ((pairs * 6553601) >> 16)
+        let n4    := (pairs * 6553601) >> 16;
+        match 5 < slice.len b ∧ i < slice.len b - 5 with
+          | false -> prefix b (i + 4) n4
+          | true  -> (
+            let c4 := u32 b[i + 4] - 48;
+            match c4 with
+              | d4 when d4 < 10 -> (
+                let n5 := n4 * 10 + d4;
+                let c5 := u32 b[i + 5] - 48;
+                match c5 with
+                  | e when e < 10 -> prefix b (i + 5) n5
+                  | _             -> (n5, i + 5)
+              )
+              | _               -> (n4, i + 4)
+          )
       )
       | _ -> prefix b i 0
   )
   | b i -> prefix b i 0
 
+// High bit set at each matching byte; exact for every byte value.
+let equal_bytes : u64 -> u64 :=
+  | x -> (
+    let low  := 0x7f7f7f7f7f7f7f7f;
+    let miss := ((x & low) + low) | x;
+    (miss ^ 0x8080808080808080) & 0x8080808080808080
+  )
+
+// High bit set at each zero byte, and possibly at a later neighbour.
+let zero_bytes : u64 -> u64 :=
+  | x -> (x - 0x0101010101010101) & (x ^ 0x8080808080808080) & 0x8080808080808080
+
+// Index 0..7 of the lowest byte marked with a high bit.
+let first_zero_in : u64 -> u32 :=
+  | mask -> (
+    let below := ((mask - 1) ^ mask) & 0x0101010101010101;
+    u32 ((below * 0x0101010101010101) >> 56) - 1
+  )
+
+// Column three is the common numeric sum. A 32-byte window covers almost
+// every row, so find the newline and the second separator there directly.
+// Long rows and short tails fall back to the general bounds scan.
+let reduce_chunk3 :
+  bytes -> u8 -> u32 -> u32 -> i64 -> u32 -> (u32, i64, u32) / fail problem, diverge :=
+  | b sep i nr sum part when i < slice.len b -> (
+    let (start, end) := match 31 < slice.len b ∧ i < slice.len b - 31 with
+      | true  -> (
+        let a       := read64 b i;
+        let c       := read64 b (i + 8);
+        let d       := read64 b (i + 16);
+        let e       := read64 b (i + 24);
+        let lf      := 0x0a0a0a0a0a0a0a0a;
+        let m0      := zero_bytes (a ^ lf);
+        let m1      := zero_bytes (c ^ lf);
+        let m2      := zero_bytes (d ^ lf);
+        let m3      := zero_bytes (e ^ lf);
+        let end_off := match m0 with
+          | _ when ¬(m0 = 0) -> first_zero_in m0
+          | _ -> match m1 with
+            | _ when ¬(m1 = 0) -> 8 + first_zero_in m1
+            | _ -> match m2 with
+              | _ when ¬(m2 = 0) -> 16 + first_zero_in m2
+              | _ -> match m3 with
+                | _ when ¬(m3 = 0) -> 24 + first_zero_in m3
+                | _ -> match at b (i + 32) with
+                  | 10 -> 32
+                  | _  -> 33;
+        let key    := u64 sep * 0x0101010101010101;
+        let s0     := equal_bytes (a ^ key);
+        let s1     := equal_bytes (c ^ key);
+        let second := match s0 with
+          | 0 -> 99
+          | _ -> match s0 & (s0 - 1) with
+            | 0    -> (
+              match s1 with
+                | 0 -> (
+                  let s2 := equal_bytes (d ^ key);
+                  match s2 with
+                    | 0 -> 99
+                    | _ -> 16 + first_zero_in s2
+                )
+                | _ -> 8 + first_zero_in s1
+            )
+            | rest -> first_zero_in rest;
+        match end_off < 33 with
+          | false -> bounds_rest b i sep 2
+          | true  -> match second with
+            | 99 -> bounds_rest b i sep 2
+            | _  -> match second < end_off with
+              | true  -> (i + second + 1, i + end_off)
+              | false -> (i + end_off, i + end_off)
+      )
+      | false -> bounds b i sep 3;
+    let (n, stop) := sum_prefix b start;
+    match n with
+      | _ when start < stop ∧ n < 429496729 ∧ part ≤ 0xffffffff - n ->
+        reduce_chunk3 b sep (end + 1) (nr + 1) sum (part + n)
+      | _ -> (
+        match end with
+          | _ when start ≤ end ∧ end ≤ slice.len b -> (
+            let x    := integer (field b[start..end] 0 sep 1);
+            let next := plus (flush sum part) x;
+            reduce_chunk3 b sep (end + 1) (nr + 1) next 0
+          )
+          | _                                      -> fail overflow
+      )
+  )
+  | _ _ _ nr sum part -> (nr, sum, part)
+
 let reduce_chunk :
   bytes -> u8 -> u32 -> u32 -> u32 -> i64 -> u32 ->
     (u32, i64, u32) / fail problem, diverge :=
+  // Dispatch the common third-column sum to its compact byte-mask scanner.
+  | b sep target i nr sum part when target = 3 -> reduce_chunk3 b sep i nr sum part
   | b sep target i nr sum part when i < slice.len b -> (
     let (start, end) := bounds b i sep target;
     let (n, stop) := sum_prefix b start;
