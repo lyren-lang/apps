@@ -108,18 +108,34 @@ let lex_row := (
   key   : u64
 )
 
-let word : bytes -> u32 -> u32 / fail bounds :=
-  | data i -> half data[i + 3] data[i + 2] data[i + 1] data[i]
+let bswap32 : u32 -> u32 :=
+  | x -> (
+    let a := ((x & 0x000000ff) << 24) | ((x & 0x0000ff00) << 8);
+    a | ((x >> 8) & 0x0000ff00) | (x >> 24)
+  )
+
+let bswap64 : u64 -> u64 :=
+  | x -> (
+    let a := ((x & 0x00ff00ff00ff00ff) << 8) | ((x >> 8) & 0x00ff00ff00ff00ff);
+    let b := ((a & 0x0000ffff0000ffff) << 16) | ((a >> 16) & 0x0000ffff0000ffff);
+    (b << 32) | (b >> 32)
+  )
+
+let word : bytes -> u32 -> u32 :=
+  | data i when 3 < slice.len data ∧ i < slice.len data - 3 ->
+    bswap32 (half data[i] data[i + 1] data[i + 2] data[i + 3])
+  | _ _ -> 0
 
 let half : u8 -> u8 -> u8 -> u8 -> u32 :=
   | a b c d -> (u32 a | (u32 b << 8) | (u32 c << 16) | (u32 d << 24))
 
-let word64 : bytes -> u32 -> u64 / fail bounds :=
-  | data i -> (
-    let hi := word data i;
-    let lo := word data (i + 4);
-    (u64 hi << 32) | u64 lo
+let word64 : bytes -> u32 -> u64 :=
+  | data i when 7 < slice.len data ∧ i < slice.len data - 7 -> (
+    let lo := half data[i] data[i + 1] data[i + 2] data[i + 3];
+    let hi := half data[i + 4] data[i + 5] data[i + 6] data[i + 7];
+    bswap64 ((u64 hi << 32) | u64 lo)
   )
+  | _ _ -> 0
 
 let partial64 : bytes -> u32 -> u32 -> u32 -> u64 -> u64 / fail bounds, diverge :=
   | data p stop k acc when k < 8 ∧ p < stop -> (
