@@ -9,7 +9,9 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
-REPO = "https://github.com/ubugeeei-prod/lyren-apps"
+OWNER = "lyren-lang"
+SLUG = f"{OWNER}/apps"
+REPO = f"https://github.com/{SLUG}"
 SECTION = "apps"
 TITLE = "CLI benchmarks"
 INTRO = "Native Lyren commands against Blood and established tools, on the same files with the same expected output."
@@ -62,7 +64,7 @@ def measurements(root, rev):
                     "name": case["name"],
                     "scope": "Single worker",
                     "values": values,
-                    "raw": f"https://raw.githubusercontent.com/ubugeeei-prod/lyren-apps/{rev}/{path.name}",
+                    "raw": f"https://raw.githubusercontent.com/{SLUG}/{rev}/{path.name}",
                     "cpu": processor(report["host"]),
                     "runs": report["runs"],
                     "warmups": report["warmups"],
@@ -111,6 +113,8 @@ def build(snapshot, destination):
         ("INTRO", INTRO),
         ("NOTES", NOTES),
         ("REPO", REPO),
+        ("PAGES", f"https://{OWNER}.github.io"),
+        ("LYREN", f"https://github.com/{OWNER}/lyren"),
     ]:
         template = template.replace(f"@@{name}@@", html.escape(value))
     data.update(snapshot=rev, repo=REPO, section=SECTION)
