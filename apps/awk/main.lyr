@@ -560,12 +560,29 @@ let retain_tail : u32 -> u32 -> mut (vec u8) -> () / state :=
   )
   | _ _ _ -> ()
 
+// The first non-digit makes at least one high bit set, even if its
+// carry or borrow changes later bytes. Literal separators here are non-digits.
+let sum_prefix : bytes -> u32 -> (u32, u32) :=
+  | b i when 3 < slice.len b ∧ i < slice.len b - 3 -> (
+    let word := u32 b[
+      i
+    ] | (u32 b[i + 1] << 8) | (u32 b[i + 2] << 16) | (u32 b[i + 3] << 24);
+    let digits := word - 0x30303030;
+    match (digits | (word + 0x46464646)) & 0x80808080 with
+      | 0 -> (
+        let pairs := ((digits * 2561) >> 8) & 0x00ff00ff;
+        prefix b (i + 4) ((pairs * 6553601) >> 16)
+      )
+      | _ -> prefix b i 0
+  )
+  | b i -> prefix b i 0
+
 let reduce_chunk :
   bytes -> u8 -> u32 -> u32 -> u32 -> i64 -> u32 ->
     (u32, i64, u32) / fail problem, diverge :=
   | b sep target i nr sum part when i < slice.len b -> (
     let (start, end) := bounds b i sep target;
-    let (n, stop) := prefix b start 0;
+    let (n, stop) := sum_prefix b start;
     match n with
       | _ when start < stop ∧ n < 429496729 ∧ part ≤ 0xffffffff - n ->
         reduce_chunk b sep target (end + 1) (nr + 1) sum (part + n)
@@ -710,7 +727,7 @@ let reduce :
     u32 -> () / io, fail problem, diverge :=
   | p tests b sep target i nr sum part last when i < slice.len b -> (
     let (start, end) := bounds b i sep target;
-    let (n, stop) := prefix b start 0;
+    let (n, stop) := sum_prefix b start;
     match n with
       | _ when start < stop ∧ n < 429496729 ∧ part ≤ 0xffffffff - n ->
         reduce p tests b sep target (end + 1) (nr + 1) sum (part + n) i

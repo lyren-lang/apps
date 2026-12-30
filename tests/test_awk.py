@@ -155,6 +155,33 @@ class AwkTests(unittest.TestCase):
             self.assertEqual(result.returncode, 2)
             self.assertEqual(result.stdout, b"")
 
+    def test_column_sum_four_byte_prefix(self):
+        fields = [b"0000", b"1234", b"98765x", b" -4321", b"+6789", b"00001234"]
+        expected = 1234 + 98765 - 4321 + 6789 + 1234
+        for stop in (b"/", b":", b"\x00", b"\x80", b"\xff", b"|"):
+            for width in range(5):
+                fields.append(b"9" * width + stop + b"1234")
+                expected += 10**width - 1
+        data = b"".join(b"x||y||" + field + b"\n" for field in fields)
+        self.check_output(
+            f"{expected}\n".encode(), "-F|", "{s+=$5} END{print s}", data=data
+        )
+
+    def test_file_sum_across_reads(self):
+        program = "{s+=$2} END{print s}"
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "split"
+            for cut in range(5):
+                with self.subTest(cut=cut):
+                    pad = b"x" * (65536 - len(b"a|7\n|") - cut)
+                    path.write_bytes(b"a|7\n" + pad + b"|12345\nb|-19\nc|6789")
+                    self.check_output(b"19122\n", "-F|", program, path)
+            path.write_bytes(b"x|9223372036854775807\n" + b"x" * 65536 + b"|1\ny|-1")
+            result = self.invoke("-F|", program, path)
+            self.assertEqual(result.returncode, 2)
+            self.assertEqual(result.stdout, b"")
+            self.assertEqual(result.stderr, b"lawk: integer out of range\n")
+
     def test_column_sum_partial_boundaries(self):
         # Ten copies fall 15 short of the largest 32-bit partial sum.
         small = [429496728] * 9
