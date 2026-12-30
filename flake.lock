@@ -31,14 +31,14 @@
         "nixpkgs": "nixpkgs"
       },
       "locked": {
-        "lastModified": 1798641008,
-        "narHash": "sha256-Zsh3Gic3AIp5T9DXfkbNFR50pDwlkVp6ZxjQdDMlmWw=",
+        "lastModified": 1798649883,
+        "narHash": "sha256-ZKitj2NJMrS6NoKqC9hlIXF1TayRi4elHXWG2v7PaD8=",
         "type": "tarball",
-        "url": "https://github.com/ubugeeei-prod/lyren/archive/387e60518814f45993b97c99abf2e820c66d331cf98750c2ad27d7a998554801.tar.gz"
+        "url": "https://github.com/ubugeeei-prod/lyren/archive/9d46f76f42bd1bf4563f11c1c094340235ce2b8d912f8175b2f7e80ed4e40185.tar.gz"
       },
       "original": {
         "type": "tarball",
-        "url": "https://github.com/ubugeeei-prod/lyren/archive/387e60518814f45993b97c99abf2e820c66d331cf98750c2ad27d7a998554801.tar.gz"
+        "url": "https://github.com/ubugeeei-prod/lyren/archive/9d46f76f42bd1bf4563f11c1c094340235ce2b8d912f8175b2f7e80ed4e40185.tar.gz"
       }
     },
     "nixpkgs": {
