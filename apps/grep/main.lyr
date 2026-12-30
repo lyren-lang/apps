@@ -1135,6 +1135,6 @@ let occurs : str -> mut compiled -> bool / alloc, fail oom, state, diverge :=
       | none      -> 0
       | some mark -> next_byte data 0 mark;
     match states.end_from re.later start data re.machine with
-      | 0xffffffff -> false
-      | _          -> true
+      | (0xffffffff, _) -> false
+      | _               -> true
   )

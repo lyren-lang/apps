@@ -159,8 +159,8 @@ let compile : str -> pattern / alloc, fail oom, fail regex.problem, state, diver
 // A basename filter only needs to know that a match ended.
 let occurs : str -> mut pattern -> bool / alloc, fail oom, state, diverge :=
   | name x -> match states.end_from x.later 0 (str.bytes name) x.machine with
-    | 0xffffffff -> false
-    | _          -> true
+    | (0xffffffff, _) -> false
+    | _               -> true
 
 let special : u8 -> bool :=
   | 46  -> true
