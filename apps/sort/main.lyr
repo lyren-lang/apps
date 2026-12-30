@@ -309,6 +309,163 @@ let collect_lex_w1_32 :
   )
   | _ _ _ _ _ _ safe1 diff1 _ -> (8, safe1, diff1)
 
+let common_pref_len :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 / fail bounds, diverge :=
+  | data a_start a_stop b_start b_stop k
+    when k < 16 ∧ a_start + k < a_stop ∧ b_start + k < b_stop -> (
+      let ca := data[a_start + k];
+      let cb := data[b_start + k];
+      match ca with
+        | c when c = cb -> common_pref_len data a_start a_stop b_start b_stop (k + 1)
+        | _             -> k
+    )
+  | _ _ _ _ _ k -> k
+
+let extra_bytes : bytes -> u32 -> u32 -> u64 -> u64 / fail bounds, diverge :=
+  | data p n acc when 0 < n ->
+    extra_bytes data (p + 1) (n - 1) ((acc << 8) | u64 data[p])
+  | _ _ _ acc -> acc
+
+let aligned_check16 :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u64 -> u64 -> u64 ->
+    bool / fail bounds, diverge :=
+  | data i next_depth pref tail extra w0 wt we -> (
+    let a := word64 data i;
+    let b := word64 data (i + tail);
+    let e := match extra with
+      | 0 -> 0
+      | _ -> extra_bytes data (i + pref + 8) extra 0;
+    decide_bool (((a ^ w0) | (b ^ wt) | (e ^ we)) = 0)
+  )
+
+let collect_lex_align_16 :
+  bytes -> u32 -> simd u8 16 -> u32 -> u32 -> u32 -> u32 -> u32 -> u64 -> u64 -> u64 ->
+    u64 -> u64 -> mut (vec lex_row) ->
+    option (u32, u32, u64) / alloc, fail oom, fail bounds, state, diverge :=
+  | data i lf pref next_depth depth tail extra w0 wt we first_key diff rows
+    when i < slice.len data -> (
+      let stop := end_line16 data[i..slice.len data] i lf;
+      let len  := stop - i;
+      match next_depth ≤ len with
+        | false -> none
+        | true  -> (
+          let a := word64 data i;
+          let b := word64 data (i + tail);
+          let e := match extra with
+            | 0 -> 0
+            | 1 -> u64 data[i + pref + 8]
+            | 2 -> ((u64 data[i + pref + 8] << 8) | u64 data[i + pref + 9])
+            | 3 -> (
+              (
+                (u64 data[i + pref + 8] << 16) | (u64 data[i + pref + 9] << 8)
+              ) | u64 data[i + pref + 10]
+            )
+            | _ -> extra_bytes data (i + pref + 8) extra 0;
+          match ((a ^ w0) | (b ^ wt) | (e ^ we)) with
+            | 0 -> (
+              let key := load_key64 data (i + pref) stop;
+              match vec.push (lex_row (start := i, stop := stop, key := key)) rows with
+                | err _ -> fail (oom ())
+                | ok _  ->
+                  collect_lex_align_16 data (
+                    stop + 1
+                  ) lf pref next_depth depth tail extra w0 wt we first_key (
+                    diff | (key ^ first_key)
+                  ) rows
+            )
+            | _ -> none
+        )
+    )
+  | _ _ _ pref next_depth depth _ _ _ _ _ _ diff _ -> some (depth, 8, diff)
+
+let collect_lex_align_32 :
+  has avx2 -> bytes -> u32 -> simd u8 32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u64 ->
+    u64 -> u64 -> u64 -> u64 -> mut (vec lex_row) ->
+    option (u32, u32, u64) / alloc, fail oom, fail bounds, state, diverge :=
+  | pf data i lf pref next_depth depth tail extra w0 wt we first_key diff rows
+    when i < slice.len data -> (
+      let stop := end_line32 pf data[i..slice.len data] i lf;
+      let len  := stop - i;
+      match next_depth ≤ len with
+        | false -> none
+        | true  -> (
+          let a := word64 data i;
+          let b := word64 data (i + tail);
+          let e := match extra with
+            | 0 -> 0
+            | 1 -> u64 data[i + pref + 8]
+            | 2 -> ((u64 data[i + pref + 8] << 8) | u64 data[i + pref + 9])
+            | 3 -> (
+              (
+                (u64 data[i + pref + 8] << 16) | (u64 data[i + pref + 9] << 8)
+              ) | u64 data[i + pref + 10]
+            )
+            | _ -> extra_bytes data (i + pref + 8) extra 0;
+          match ((a ^ w0) | (b ^ wt) | (e ^ we)) with
+            | 0 -> (
+              let key := load_key64 data (i + pref) stop;
+              match vec.push (lex_row (start := i, stop := stop, key := key)) rows with
+                | err _ -> fail (oom ())
+                | ok _  ->
+                  collect_lex_align_32 pf data (
+                    stop + 1
+                  ) lf pref next_depth depth tail extra w0 wt we first_key (
+                    diff | (key ^ first_key)
+                  ) rows
+            )
+            | _ -> none
+        )
+    )
+  | _ _ _ _ pref next_depth depth _ _ _ _ _ _ diff _ -> some (depth, 8, diff)
+
+let collect_lex_fast :
+  bytes -> mut (vec lex_row) ->
+    option (u32, u32, u64) / alloc, fail oom, fail bounds, state, diverge :=
+  | data rows when 0 < slice.len data -> (
+    let stop0 := end_line data 0;
+    let len0  := stop0;
+    let mid_s := match 64 < slice.len data with
+      | true  ->
+        end_line data[slice.len data >> 1..slice.len data] (slice.len data >> 1) + 1
+      | false -> slice.len data;
+    let pref := match mid_s < slice.len data with
+      | true  -> (
+        let mid_e := end_line data[mid_s..slice.len data] mid_s;
+        common_pref_len data 0 stop0 mid_s mid_e 0
+      )
+      | false -> 0;
+    match 8 ≤ pref ∧ pref ≤ 16 with
+      | false -> none
+      | true  -> (
+        let next_depth := ((pref + 15) >> 3) << 3;
+        let depth      := next_depth - 8;
+        let tail       := pref - 8;
+        let extra      := next_depth - (pref + 8);
+        match next_depth ≤ len0 with
+          | false -> none
+          | true  -> (
+            let w0 := word64 data 0;
+            let wt := word64 data tail;
+            let we := match extra with
+              | 0 -> 0
+              | _ -> extra_bytes data (pref + 8) extra 0;
+            let key0 := load_key64 data pref stop0;
+            match vec.push (lex_row (start := 0, stop := stop0, key := key0)) rows with
+              | err _ -> fail (oom ())
+              | ok _  -> match cpu.find avx2 with
+                | some pf ->
+                  collect_lex_align_32 pf data (stop0 + 1) (
+                    simd.splat 32 (u8 10)
+                  ) pref next_depth depth tail extra w0 wt we key0 0 rows
+                | none    ->
+                  collect_lex_align_16 data (stop0 + 1) (
+                    simd.splat 16 (u8 10)
+                  ) pref next_depth depth tail extra w0 wt we key0 0 rows
+          )
+      )
+  )
+  | _ _ -> none
+
 let collect_lex :
   bytes -> mut (vec lex_row) ->
     (u32, u32, u64) / alloc, fail oom, fail bounds, state, diverge :=
@@ -697,7 +854,14 @@ let emit :
 let finish_lex :
   bool -> u32 -> u32 -> ref (vec lex_row) -> mut (vec lex_row) ->
     () / fail bounds, state, diverge :=
-  | true i hi src dest when i < hi -> (
+  | true i hi src dest when i + 3 < hi -> (
+    dest[i] := src[i];
+    dest[i + 1] := src[i + 1];
+    dest[i + 2] := src[i + 2];
+    dest[i + 3] := src[i + 3];
+    finish_lex true (i + 4) hi src dest
+  )
+  | true i hi src dest when i < hi     -> (
     dest[i] := src[i];
     finish_lex true (i + 1) hi src dest
   )
@@ -706,7 +870,28 @@ let finish_lex :
 let fill_keys64 :
   bytes -> u32 -> u32 -> u32 -> u64 -> u32 -> u64 -> mut (vec lex_row) ->
     (u32, u64) / fail bounds, state, diverge :=
-  | data depth i hi first_w safe diff rows when i < hi -> (
+  | data depth i hi first_w safe diff rows when i + 3 < hi -> (
+    let a0 := rows[i];
+    let a1 := rows[i + 1];
+    let a2 := rows[i + 2];
+    let a3 := rows[i + 3];
+    let w0 := load_key64 data (a0.start + depth) a0.stop;
+    let w1 := load_key64 data (a1.start + depth) a1.stop;
+    let w2 := load_key64 data (a2.start + depth) a2.stop;
+    let w3 := load_key64 data (a3.start + depth) a3.stop;
+    rows[i].key := w0;
+    rows[i + 1].key := w1;
+    rows[i + 2].key := w2;
+    rows[i + 3].key := w3;
+    let s0 := u32.least safe (saturating.sub (a0.stop - a0.start) depth);
+    let s1 := u32.least s0   (saturating.sub (a1.stop - a1.start) depth);
+    let s2 := u32.least s1   (saturating.sub (a2.stop - a2.start) depth);
+    let s3 := u32.least s2   (saturating.sub (a3.stop - a3.start) depth);
+    fill_keys64 data depth (i + 4) hi first_w s3 (
+      diff | (w0 ^ first_w) | (w1 ^ first_w) | (w2 ^ first_w) | (w3 ^ first_w)
+    ) rows
+  )
+  | data depth i hi first_w safe diff rows when i < hi     -> (
     let item := rows[i];
     let len  := item.stop - item.start;
     let rem  := saturating.sub len depth;
@@ -736,7 +921,21 @@ let skip_common_pos : u32 -> u32 -> u64 -> u32 / diverge :=
 let tally_key1 :
   u32 -> u32 -> u32 -> ref (vec lex_row) -> mut (array u32 257) ->
     () / fail bounds, state, diverge :=
-  | shift i hi rows bins when i < hi ∧ shift < 64 -> (
+  | shift i hi rows bins when i + 3 < hi ∧ shift < 64 -> (
+    bins[u32 ((rows[i].key >> shift) & 255)] := bins[u32 ((rows[i].key >> shift) & 255)]
+      + 1;
+    bins[u32 ((rows[i + 1].key >> shift) & 255)] := bins[
+      u32 ((rows[i + 1].key >> shift) & 255)
+    ] + 1;
+    bins[u32 ((rows[i + 2].key >> shift) & 255)] := bins[
+      u32 ((rows[i + 2].key >> shift) & 255)
+    ] + 1;
+    bins[u32 ((rows[i + 3].key >> shift) & 255)] := bins[
+      u32 ((rows[i + 3].key >> shift) & 255)
+    ] + 1;
+    tally_key1 shift (i + 4) hi rows bins
+  )
+  | shift i hi rows bins when i < hi ∧ shift < 64     -> (
     let k := u32 ((rows[i].key >> shift) & 255);
     bins[k] := bins[k] + 1;
     tally_key1 shift (i + 1) hi rows bins
@@ -746,7 +945,30 @@ let tally_key1 :
 let scatter_key1 :
   u32 -> u32 -> u32 -> ref (vec lex_row) -> mut (vec lex_row) -> mut (array u32 257) ->
     () / fail bounds, state, diverge :=
-  | shift i hi rows spare bins when i < hi ∧ shift < 64 -> (
+  | shift i hi rows spare bins when i + 3 < hi ∧ shift < 64 -> (
+    let it0 := rows[i];
+    let k0  := u32 ((it0.key >> shift) & 255);
+    let at0 := bins[k0];
+    spare[at0] := it0;
+    bins[k0] := at0 + 1;
+    let it1 := rows[i + 1];
+    let k1  := u32 ((it1.key >> shift) & 255);
+    let at1 := bins[k1];
+    spare[at1] := it1;
+    bins[k1] := at1 + 1;
+    let it2 := rows[i + 2];
+    let k2  := u32 ((it2.key >> shift) & 255);
+    let at2 := bins[k2];
+    spare[at2] := it2;
+    bins[k2] := at2 + 1;
+    let it3 := rows[i + 3];
+    let k3  := u32 ((it3.key >> shift) & 255);
+    let at3 := bins[k3];
+    spare[at3] := it3;
+    bins[k3] := at3 + 1;
+    scatter_key1 shift (i + 4) hi rows spare bins
+  )
+  | shift i hi rows spare bins when i < hi ∧ shift < 64     -> (
     let item := rows[i];
     let k    := u32 ((item.key >> shift) & 255);
     let at   := bins[k];
@@ -759,7 +981,22 @@ let scatter_key1 :
 let tally_key2 :
   u32 -> u32 -> u32 -> ref (vec lex_row) -> mut (array u32 257) ->
     () / fail bounds, state, diverge :=
-  | shift i hi rows bins when i < hi ∧ shift < 56 -> (
+  | shift i hi rows bins when i + 3 < hi ∧ shift < 56 -> (
+    let w0 := rows[i].key >> shift;
+    let k0 := u32 ((((w0 >> 8) & 15) << 4) | (w0 & 15));
+    bins[k0] := bins[k0] + 1;
+    let w1 := rows[i + 1].key >> shift;
+    let k1 := u32 ((((w1 >> 8) & 15) << 4) | (w1 & 15));
+    bins[k1] := bins[k1] + 1;
+    let w2 := rows[i + 2].key >> shift;
+    let k2 := u32 ((((w2 >> 8) & 15) << 4) | (w2 & 15));
+    bins[k2] := bins[k2] + 1;
+    let w3 := rows[i + 3].key >> shift;
+    let k3 := u32 ((((w3 >> 8) & 15) << 4) | (w3 & 15));
+    bins[k3] := bins[k3] + 1;
+    tally_key2 shift (i + 4) hi rows bins
+  )
+  | shift i hi rows bins when i < hi ∧ shift < 56     -> (
     let w := rows[i].key >> shift;
     let k := u32 ((((w >> 8) & 15) << 4) | (w & 15));
     bins[k] := bins[k] + 1;
@@ -770,7 +1007,34 @@ let tally_key2 :
 let scatter_key2 :
   u32 -> u32 -> u32 -> ref (vec lex_row) -> mut (vec lex_row) -> mut (array u32 257) ->
     () / fail bounds, state, diverge :=
-  | shift i hi rows spare bins when i < hi ∧ shift < 56 -> (
+  | shift i hi rows spare bins when i + 3 < hi ∧ shift < 56 -> (
+    let it0 := rows[i];
+    let w0  := it0.key >> shift;
+    let k0  := u32 ((((w0 >> 8) & 15) << 4) | (w0 & 15));
+    let at0 := bins[k0];
+    spare[at0] := it0;
+    bins[k0] := at0 + 1;
+    let it1 := rows[i + 1];
+    let w1  := it1.key >> shift;
+    let k1  := u32 ((((w1 >> 8) & 15) << 4) | (w1 & 15));
+    let at1 := bins[k1];
+    spare[at1] := it1;
+    bins[k1] := at1 + 1;
+    let it2 := rows[i + 2];
+    let w2  := it2.key >> shift;
+    let k2  := u32 ((((w2 >> 8) & 15) << 4) | (w2 & 15));
+    let at2 := bins[k2];
+    spare[at2] := it2;
+    bins[k2] := at2 + 1;
+    let it3 := rows[i + 3];
+    let w3  := it3.key >> shift;
+    let k3  := u32 ((((w3 >> 8) & 15) << 4) | (w3 & 15));
+    let at3 := bins[k3];
+    spare[at3] := it3;
+    bins[k3] := at3 + 1;
+    scatter_key2 shift (i + 4) hi rows spare bins
+  )
+  | shift i hi rows spare bins when i < hi ∧ shift < 56     -> (
     let item := rows[i];
     let w    := item.key >> shift;
     let k    := u32 ((((w >> 8) & 15) << 4) | (w & 15));
@@ -781,6 +1045,158 @@ let scatter_key2 :
   )
   | _ _ _ _ _ _ -> ()
 
+let next_shift : u64 -> u32 -> u32 -> (u32, u32) :=
+  | d i found when i < 8 -> (
+    match ((d >> ((7 - i) * 8)) & 255) with
+      | 0 -> next_shift d (i + 1) found
+      | _ -> (u32 ((7 - i) * 8), i + 1)
+  )
+  | _ i found -> (32, i)
+
+let four_shifts : u64 -> (u32, u32, u32, u32) :=
+  | d -> (
+    let (s0, i1) := next_shift d 0 0;
+    let (s1, i2) := next_shift d i1 0;
+    let (s2, i3) := next_shift d i2 0;
+    let (s3, _) := next_shift d i3 0;
+    (s0, s1, s2, s3)
+  )
+
+let nibble_count : u64 -> u32 :=
+  | d -> (
+    let x := d | (d >> 4);
+    let y := x | (x >> 2);
+    let z := y | (y >> 1);
+    let m := z & 0x0101010101010101;
+    u32 ((m * 0x0101010101010101) >> 56)
+  )
+
+let quad_ok : u64 -> u32 -> u32 -> ref (vec lex_row) -> bool / fail bounds, diverge :=
+  | diff lo hi rows
+    when ((diff & 0xf0f0f0f0f0f0f0f0) = 0) ∧ ((nibble_count diff) = 4) -> (
+      let (q0, q1, q2, q3) := four_shifts diff;
+      check4 q0 q1 q2 q3 lo hi rows
+    )
+  | _ _ _ _ -> false
+
+let nib_key4 : u64 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | w s0 s1 s2 s3 when s0 < 64 ∧ s1 < 64 ∧ s2 < 64 ∧ s3 < 64 -> (
+    let a := u32 ((w >> s0) & 15);
+    let b := u32 ((w >> s1) & 15);
+    let c := u32 ((w >> s2) & 15);
+    let d := u32 ((w >> s3) & 15);
+    (((a * 10 + b) * 10 + c) * 10 + d)
+  )
+  | _ _ _ _ _ -> 0
+
+let nib_le : u64 -> u32 -> u32 -> bool :=
+  | w s lim when s < 64 -> (
+    match (w >> s) & 15 with
+      | n when n ≤ u64 lim -> true
+      | _                  -> false
+  )
+  | _ _ _ -> false
+
+let check4 :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> ref (vec lex_row) ->
+    bool / fail bounds, diverge :=
+  | s0 s1 s2 s3 i hi rows when s0 < 64 ∧ s1 < 64 ∧ s2 < 64 ∧ s3 < 64 ∧ i < hi -> (
+    let w := rows[i].key;
+    match nib_le w s0 7 with
+      | false -> false
+      | true  -> match nib_le w s1 9 with
+        | false -> false
+        | true  -> match nib_le w s2 9 with
+          | false -> false
+          | true  -> match nib_le w s3 9 with
+            | false -> false
+            | true  -> check4 s0 s1 s2 s3 (i + 1) hi rows
+  )
+  | _ _ _ _ i hi _ -> hi ≤ i
+
+let tally_key4 :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> ref (vec lex_row) -> mut (array u32 8192) ->
+    () / fail bounds, state, diverge :=
+  | s0 s1 s2 s3 i hi rows bins when i < hi -> (
+    let k := nib_key4 rows[i].key s0 s1 s2 s3;
+    bins[k] := bins[k] + 1;
+    tally_key4 s0 s1 s2 s3 (i + 1) hi rows bins
+  )
+  | _ _ _ _ _ _ _ _ -> ()
+
+let scatter_key4 :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> ref (vec lex_row) ->
+    mut (vec lex_row) -> mut (array u32 8192) -> () / fail bounds, state, diverge :=
+  | data next_depth s0 s1 s2 s3 i hi rows spare bins when i < hi -> (
+    let item := rows[i];
+    let k    := nib_key4 item.key s0 s1 s2 s3;
+    let at   := bins[k];
+    spare[at] := lex_row (
+      start := item.start,
+      stop  := item.stop,
+      key   := (load_key64 data (item.start + next_depth) item.stop)
+    );
+    bins[k] := at + 1;
+    scatter_key4 data next_depth s0 s1 s2 s3 (i + 1) hi rows spare bins
+  )
+  | _ _ _ _ _ _ _ _ _ _ _ -> ()
+
+let prefix4 : u32 -> u32 -> u32 -> mut (array u32 8192) -> u32 / state, diverge :=
+  | i start end bins when i < 8192 ∧ start < end -> (
+    let next := start + bins[i];
+    bins[i] := start;
+    prefix4 (i + 1) next end bins
+  )
+  | i _ _ _ -> i
+
+let leaf_ready :
+  bytes -> u32 -> u32 -> u32 -> u64 -> ref (vec lex_row) ->
+    bool / fail bounds, diverge :=
+  | data i hi next_depth first rows when i < hi -> (
+    let item := rows[i];
+    match item.key with
+      | k when (k = first) ∧ (next_depth + 8 ≤ item.stop - item.start) ->
+        leaf_ready data (i + 1) hi next_depth first rows
+      | _                                                              -> false
+  )
+  | _ _ _ _ _ _ -> true
+
+let reload_keys :
+  bytes -> u32 -> u32 -> u32 -> mut (vec lex_row) -> () / fail bounds, state, diverge :=
+  | data next_depth i hi rows when i < hi -> (
+    let item := rows[i];
+    rows[i].key := word64 data (item.start + next_depth);
+    reload_keys data next_depth (i + 1) hi rows
+  )
+  | _ _ _ _ _ -> ()
+
+let groups_window4 :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> ref (array u32 8192) ->
+    mut (vec lex_row) -> mut (vec lex_row) -> () / fail bounds, state, diverge :=
+  | data depth next_pos safe k lo limit flipped bins rows spare when k < limit -> (
+    let hi := bins[k];
+    match hi - lo with
+      | 0 -> ()
+      | 1 -> finish_lex flipped lo hi rows spare
+      | n when n < 24 -> (
+        let next_depth := depth + safe;
+        match leaf_ready data (lo + 1) hi next_depth rows[lo].key rows with
+          | true  -> (
+            reload_keys data next_depth lo hi rows;
+            insertion_lex_keyed data (next_depth + 8) lo (lo + 1) hi rows
+          )
+          | false -> insertion_lex_keyed data next_depth lo (lo + 1) hi rows;
+        finish_lex flipped lo hi rows spare
+      )
+      | _ when next_pos < safe -> (
+        let d := diff_keys64 (lo + 1) hi rows[lo].key 0 rows;
+        radix_window data depth next_pos safe d lo hi flipped rows spare
+      )
+      | _ -> radix_lex_ready data lo hi (depth + safe) flipped rows spare;
+    groups_window4 data depth next_pos safe (k + 1) hi limit flipped bins rows spare
+  )
+  | _ _ _ _ _ _ _ _ _ _ _ -> ()
+
 let groups_window :
   bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> ref (array u32 257) ->
     mut (vec lex_row) -> mut (vec lex_row) -> () / fail bounds, state, diverge :=
@@ -790,7 +1206,13 @@ let groups_window :
       | 0 -> ()
       | 1 -> finish_lex flipped lo hi rows spare
       | n when n < 24 -> (
-        insertion_lex_keyed data (depth + safe) lo (lo + 1) hi rows;
+        let next_depth := depth + safe;
+        match leaf_ready data (lo + 1) hi next_depth rows[lo].key rows with
+          | true  -> (
+            reload_keys data next_depth lo hi rows;
+            insertion_lex_keyed data (next_depth + 8) lo (lo + 1) hi rows
+          )
+          | false -> insertion_lex_keyed data next_depth lo (lo + 1) hi rows;
         finish_lex flipped lo hi rows spare
       )
       | _ when next_pos < safe -> (
@@ -802,6 +1224,84 @@ let groups_window :
   )
   | _ _ _ _ _ _ _ _ _ _ _ -> ()
 
+let scatter_key2_pre :
+  bytes -> u32 -> u32 -> u32 -> u32 -> ref (vec lex_row) -> mut (vec lex_row) ->
+    mut (array u32 257) -> () / fail bounds, state, diverge :=
+  | data next_depth shift i hi rows spare bins when i + 3 < hi ∧ shift < 56 -> (
+    let it0 := rows[i];
+    let w0  := it0.key >> shift;
+    let k0  := u32 ((((w0 >> 8) & 15) << 4) | (w0 & 15));
+    let at0 := bins[k0];
+    spare[at0] := lex_row (
+      start := it0.start,
+      stop  := it0.stop,
+      key   := (load_key64 data (it0.start + next_depth) it0.stop)
+    );
+    bins[k0] := at0 + 1;
+    let it1 := rows[i + 1];
+    let w1  := it1.key >> shift;
+    let k1  := u32 ((((w1 >> 8) & 15) << 4) | (w1 & 15));
+    let at1 := bins[k1];
+    spare[at1] := lex_row (
+      start := it1.start,
+      stop  := it1.stop,
+      key   := (load_key64 data (it1.start + next_depth) it1.stop)
+    );
+    bins[k1] := at1 + 1;
+    let it2 := rows[i + 2];
+    let w2  := it2.key >> shift;
+    let k2  := u32 ((((w2 >> 8) & 15) << 4) | (w2 & 15));
+    let at2 := bins[k2];
+    spare[at2] := lex_row (
+      start := it2.start,
+      stop  := it2.stop,
+      key   := (load_key64 data (it2.start + next_depth) it2.stop)
+    );
+    bins[k2] := at2 + 1;
+    let it3 := rows[i + 3];
+    let w3  := it3.key >> shift;
+    let k3  := u32 ((((w3 >> 8) & 15) << 4) | (w3 & 15));
+    let at3 := bins[k3];
+    spare[at3] := lex_row (
+      start := it3.start,
+      stop  := it3.stop,
+      key   := (load_key64 data (it3.start + next_depth) it3.stop)
+    );
+    bins[k3] := at3 + 1;
+    scatter_key2_pre data next_depth shift (i + 4) hi rows spare bins
+  )
+  | data next_depth shift i hi rows spare bins when i < hi ∧ shift < 56     -> (
+    let item := rows[i];
+    let w    := item.key >> shift;
+    let k    := u32 ((((w >> 8) & 15) << 4) | (w & 15));
+    let at   := bins[k];
+    spare[at] := lex_row (
+      start := item.start,
+      stop  := item.stop,
+      key   := (load_key64 data (item.start + next_depth) item.stop)
+    );
+    bins[k] := at + 1;
+    scatter_key2_pre data next_depth shift (i + 1) hi rows spare bins
+  )
+  | _ _ _ _ _ _ _ _ -> ()
+
+let groups_ready :
+  bytes -> u32 -> u32 -> u32 -> u32 -> bool -> ref (array u32 257) ->
+    mut (vec lex_row) -> mut (vec lex_row) -> () / fail bounds, state, diverge :=
+  | data depth k lo limit flipped bins rows spare when k < limit -> (
+    let hi := bins[k];
+    match hi - lo with
+      | 0 -> ()
+      | 1 -> finish_lex flipped lo hi rows spare
+      | n when n < 24 -> (
+        insertion_lex_keyed data depth lo (lo + 1) hi rows;
+        finish_lex flipped lo hi rows spare
+      )
+      | _             -> radix_lex_ready data lo hi depth flipped rows spare;
+    groups_ready data depth (k + 1) hi limit flipped bins rows spare
+  )
+  | _ _ _ _ _ _ _ _ _ -> ()
+
 let radix_window :
   bytes -> u32 -> u32 -> u32 -> u64 -> u32 -> u32 -> bool -> mut (vec lex_row) ->
     mut (vec lex_row) -> () / fail bounds, state, diverge :=
@@ -810,27 +1310,58 @@ let radix_window :
     match p < safe with
       | false -> radix_lex data lo hi (depth + safe) flipped rows spare
       | true  -> (
-        let bins := mut (stack.array u32 257);
-        let pair := match p + 1 < safe ∧ p < 7 ∧ 48 ≤ hi - lo with
+        let quad := false;
+        match quad with
           | true  -> (
-            let sh2 := ((6 - p) * 8) & 63;
-            decide_bool (((diff >> sh2) & 0xf0f0) = 0)
-          )
-          | false -> false;
-        match pair with
-          | true  -> (
-            let sh2 := ((6 - p) * 8) & 63;
-            tally_key2 sh2 lo hi rows bins;
-            let limit := prefix 0 lo hi bins;
-            scatter_key2 sh2 lo hi rows spare bins;
-            groups_window data depth (p + 2) safe 0 lo limit (¬flipped) bins spare rows
+            let (s0, s1, s2, s3) := four_shifts diff;
+            let bins := mut (stack.array u32 8192);
+            tally_key4 s0 s1 s2 s3 lo hi rows bins;
+            let limit := prefix4 0 lo hi bins;
+            scatter_key4 data (depth + safe) s0 s1 s2 s3 lo hi rows spare bins;
+            groups_window4 data depth safe safe 0 lo limit (¬flipped) bins spare rows
           )
           | false -> (
-            let sh1 := ((7 - p) * 8) & 63;
-            tally_key1 sh1 lo hi rows bins;
-            let limit := prefix 0 lo hi bins;
-            scatter_key1 sh1 lo hi rows spare bins;
-            groups_window data depth (p + 1) safe 0 lo limit (¬flipped) bins spare rows
+            let bins := mut (stack.array u32 257);
+            let pair := match p + 1 < safe ∧ p < 7 ∧ 48 ≤ hi - lo with
+              | true  -> (
+                let sh2 := ((6 - p) * 8) & 63;
+                decide_bool (((diff >> sh2) & 0xf0f0) = 0)
+              )
+              | false -> false;
+            match pair with
+              | true  -> (
+                let sh2  := ((6 - p) * 8) & 63;
+                let full := match nibble_count diff with
+                  | 2 -> (
+                    match ((diff >> sh2) & 255) with
+                      | 0 -> false
+                      | _ -> true
+                  )
+                  | _ -> false;
+                tally_key2 sh2 lo hi rows bins;
+                let limit := prefix 0 lo hi bins;
+                match full with
+                  | true  -> (
+                    let next_depth := depth + safe;
+                    scatter_key2_pre data next_depth sh2 lo hi rows spare bins;
+                    groups_ready data next_depth 0 lo limit (¬flipped) bins spare rows
+                  )
+                  | false -> (
+                    scatter_key2 sh2 lo hi rows spare bins;
+                    groups_window data depth (p + 2) safe 0 lo limit (
+                      ¬flipped
+                    ) bins spare rows
+                  )
+              )
+              | false -> (
+                let sh1 := ((7 - p) * 8) & 63;
+                tally_key1 sh1 lo hi rows bins;
+                let limit := prefix 0 lo hi bins;
+                scatter_key1 sh1 lo hi rows spare bins;
+                groups_window data depth (p + 1) safe 0 lo limit (
+                  ¬flipped
+                ) bins spare rows
+              )
           )
       )
   )
@@ -878,6 +1409,47 @@ let groups_end :
   )
   | _ _ _ _ _ _ _ _ _ -> ()
 
+let scan_keys64 :
+  u32 -> u32 -> u32 -> u64 -> u32 -> u64 -> ref (vec lex_row) ->
+    (u32, u64) / fail bounds, diverge :=
+  | depth i hi first_w safe diff rows when i < hi -> (
+    let item := rows[i];
+    let rem  := saturating.sub (item.stop - item.start) depth;
+    let w    := item.key;
+    scan_keys64 depth (i + 1) hi first_w (u32.least safe rem) (
+      diff | (w ^ first_w)
+    ) rows
+  )
+  | _ _ _ _ safe diff _ -> (safe, diff)
+
+let radix_lex_ready :
+  bytes -> u32 -> u32 -> u32 -> bool -> mut (vec lex_row) -> mut (vec lex_row) ->
+    () / fail bounds, state, diverge :=
+  | data lo hi depth flipped rows spare when hi - lo < 24 ∨ 127 < depth -> (
+    merge_sort_lex data depth lo hi rows spare;
+    finish_lex flipped lo hi rows spare
+  )
+  | data lo hi depth flipped rows spare -> (
+    let first   := rows[lo];
+    let rem0    := saturating.sub (first.stop - first.start) depth;
+    let first_w := first.key;
+    let (safe, diff) := scan_keys64 depth (lo + 1) hi first_w (u32.least 8 rem0) 0 rows;
+    match safe with
+      | 0 -> (
+        let bins := mut (stack.array u32 257);
+        tally_end data depth lo hi rows bins;
+        match bins[u32 (rows[lo].key & 511)] with
+          | n when n = hi - lo -> finish_lex flipped lo hi rows spare
+          | _ -> (
+            let limit := prefix 0 lo hi bins;
+            scatter_end lo hi rows spare bins;
+            groups_end data depth 0 lo limit (¬flipped) bins spare rows
+          )
+      )
+      | 8 when diff = 0 -> radix_lex data lo hi (depth + 8) flipped rows spare
+      | _               -> radix_window data depth 0 safe diff lo hi flipped rows spare
+  )
+
 let radix_lex :
   bytes -> u32 -> u32 -> u32 -> bool -> mut (vec lex_row) -> mut (vec lex_row) ->
     () / fail bounds, state, diverge :=
@@ -911,6 +1483,13 @@ let radix_lex :
 
 let compare_lex_rows :
   bytes -> lex_row -> lex_row -> u32 -> bool / fail bounds, diverge :=
+  | data x y depth when x.start + depth + 7 < x.stop ∧ y.start + depth + 7 < y.stop -> (
+    let a := word64 data (x.start + depth);
+    let b := word64 data (y.start + depth);
+    match a with
+      | _ when a = b -> compare_lex_rows data x y (depth + 8)
+      | _            -> a < b
+  )
   | data x y depth when x.start + depth + 3 < x.stop ∧ y.start + depth + 3 < y.stop -> (
     let a := word data (x.start + depth);
     let b := word data (y.start + depth);
@@ -1024,6 +1603,17 @@ let tally :
   | _ _ _ _ _ _ _ -> ()
 
 let prefix : u32 -> u32 -> u32 -> mut (array u32 257) -> u32 / state, diverge :=
+  | i start end bins when i + 3 < 257 ∧ i < 257 ∧ start < end -> (
+    let n0 := start + bins[i];
+    bins[i] := start;
+    let n1 := n0 + bins[i + 1];
+    bins[i + 1] := n0;
+    let n2 := n1 + bins[i + 2];
+    bins[i + 2] := n1;
+    let n3 := n2 + bins[i + 3];
+    bins[i + 3] := n2;
+    prefix (i + 4) n3 end bins
+  )
   | i start end bins when i < 257 ∧ start < end -> (
     let next := start + bins[i];
     bins[i] := start;
