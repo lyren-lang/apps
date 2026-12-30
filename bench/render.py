@@ -36,7 +36,7 @@ def validate(data, platform, revision, candidate=None):
     ):
         raise ValueError("Incorrect provenance or run count")
     if not re.fullmatch(r"[0-9a-f]{40}", revision):
-        raise ValueError("A full lyren-apps commit is required")
+        raise ValueError("A full lyren-lang/apps commit is required")
     for case, row in zip(CASES, data["cases"], strict=True):
         if (
             row["name"] != case.name

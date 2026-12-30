@@ -65,7 +65,7 @@ jobs:
       - name: Build the candidate compiler
         if: inputs.candidate != ''
         run: |
-          url="https://github.com/ubugeeei-prod/lyren/archive/$CANDIDATE.tar.gz"
+          url="https://github.com/lyren-lang/lyren/archive/$CANDIDATE.tar.gz"
           nix build --out-link "$RUNNER_TEMP/candidate" "tarball+$url#lyren"
       - name: Test the apps, verify each output and measure
         shell: bash

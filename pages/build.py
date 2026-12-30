@@ -9,7 +9,7 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
-REPO = "https://github.com/x-ryoppippi/lyren-apps"
+REPO = "https://github.com/lyren-lang/apps"
 SECTION = "apps"
 TITLE = "CLI benchmarks"
 INTRO = "Native Lyren commands against Blood and established tools, on the same files with the same expected output."
@@ -62,7 +62,7 @@ def measurements(root, rev):
                     "name": case["name"],
                     "scope": "Single worker",
                     "values": values,
-                    "raw": f"https://raw.githubusercontent.com/x-ryoppippi/lyren-apps/{rev}/{path.name}",
+                    "raw": f"https://raw.githubusercontent.com/lyren-lang/apps/{rev}/{path.name}",
                     "cpu": report["host"]["cpu"],
                     "runs": report["runs"],
                     "warmups": report["warmups"],

@@ -147,8 +147,12 @@ class Publication(unittest.TestCase):
                 page = (root / "public/index.html").read_text()
                 self.assertNotIn("</script><p>cpu</p>", page)
                 self.assertNotIn("@@DATA@@", page)
-                self.assertIn("darwin-arm64.json", page)
-                self.assertIn("linux-x86_64.json", page)
+                self.assertIn(
+                    "https://github.com/lyren-lang/apps/tree/benchmarks", page
+                )
+                raw = "https://raw.githubusercontent.com/lyren-lang/apps"
+                for platform in ("darwin-arm64", "linux-x86_64"):
+                    self.assertIn(f"{raw}/{'e' * 40}/{platform}.json", page)
                 report["revision"] = "c" * 40
                 mac.write_text(json.dumps(report))
                 with self.assertRaises(ValueError):
