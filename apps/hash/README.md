@@ -29,12 +29,10 @@ Unkeyed BLAKE3 reads up to 64 KiB plus one byte of lookahead. The extra
 byte distinguishes a complete 1 KiB chunk from the last chunk, which can
 itself be the root. The block loader reads four little-endian words together
 when sixteen bytes remain, then handles the last words and any partial word.
-The message permutation consists of two eight-word cycles. For each
-block the compressor repeats the first six words of each cycle after the
-eighth. Each of the seven rounds then reads the same offsets from a
-window that advances by one word. Column and diagonal mixes pass their
-state directly between steps. A stack of eight-word chaining values combines
-pairs of equal-sized subtrees. Only the final compression uses the root flag.
+The compressor unrolls its seven rounds with the state in locals, and a
+full 1 KiB leaf streams all sixteen blocks through one loop. A stack of
+eight-word chaining values combines pairs of equal-sized subtrees. Only
+the final compression uses the root flag.
 
 This port generates checksums only. It omits checksum-list verification,
 keyed hashing and extended output. Diagnostics use Lyren's host error
