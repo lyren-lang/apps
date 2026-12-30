@@ -7,16 +7,19 @@ let env.core.(
   num.(i64, u8, u32, u64),
   option.(none, option, some),
   result.(err, ok, result),
+  simd.(simd),
   text.(bytes, str, string),
 )
 
 let env.std.(
+  cpu,
+  cpu.(avx2, has),
   fs,
   host.(
     argument, exit, failure, gather_input, io_error, print, print_error, reason,
     success, write_output
   ),
-  vec,
+  num.u64, vec,
 )
 
 let problem := (
@@ -680,6 +683,91 @@ let reduce_chunk3 :
   )
   | _ _ _ nr sum part -> (nr, sum, part)
 
+let reduce_chunk3_32 :
+  has avx2 -> bytes -> u8 -> simd u8 32 -> simd u8 32 -> u32 -> u32 -> i64 -> u32 ->
+    (u32, i64, u32) / fail problem, diverge :=
+  | pf b sep vsep vlf i nr sum part when i < slice.len b -> (
+    let (start, end) := match 31 < slice.len b ∧ i < slice.len b - 31 with
+      | true  -> (
+        let cur     := b[i..slice.len b];
+        let v       := simd.load cur[0..32];
+        let lfbits  := simd.bitmask (simd.eq v vlf);
+        let sepbits := simd.bitmask (simd.eq v vsep);
+        let end_off := match lfbits with
+          | 0 -> (
+            match at b (i + 32) with
+              | 10 -> 32
+              | _  -> 33
+          )
+          | _ -> u32 (u64.trailing_zeros (u64 lfbits));
+        let second := match sepbits & (sepbits - 1) with
+          | 0    -> 99
+          | rest -> u32 (u64.trailing_zeros (u64 rest));
+        match end_off < 33 with
+          | false -> bounds_rest b i sep 2
+          | true  -> match second with
+            | 99 -> bounds_rest b i sep 2
+            | _  -> match second < end_off with
+              | true  -> (i + second + 1, i + end_off)
+              | false -> (i + end_off, i + end_off)
+      )
+      | false -> bounds b i sep 3;
+    let (n, stop) := sum_prefix b start;
+    match n with
+      | _ when start < stop ∧ n < 429496729 ∧ part ≤ 0xffffffff - n ->
+        reduce_chunk3_32 pf b sep vsep vlf (end + 1) (nr + 1) sum (part + n)
+      | _ -> (
+        match end with
+          | _ when start ≤ end ∧ end ≤ slice.len b -> (
+            let x    := integer (field b[start..end] 0 sep 1);
+            let next := plus (flush sum part) x;
+            reduce_chunk3_32 pf b sep vsep vlf (end + 1) (nr + 1) next 0
+          )
+          | _                                      -> fail overflow
+      )
+  )
+  | _ _ _ _ _ _ nr sum part -> (nr, sum, part)
+
+let reduce_chunk32 :
+  has avx2 -> bytes -> u8 -> simd u8 32 -> simd u8 32 -> u32 -> u32 -> u32 -> i64 ->
+    u32 -> (u32, i64, u32) / fail problem, diverge :=
+  | pf b sep vsep vlf target i nr sum part when target = 3 ->
+    reduce_chunk3_32 pf b sep vsep vlf i nr sum part
+  | pf b sep vsep vlf target i nr sum part when i < slice.len b ->
+    reduce_chunk b sep target i nr sum part
+  | _ _ _ _ _ _ _ nr sum part -> (nr, sum, part)
+
+let stream_reduce_loop32 :
+  has avx2 -> ref fs.handle -> u8 -> simd u8 32 -> simd u8 32 -> u32 -> mut (vec u8) ->
+    u32 -> i64 -> u32 ->
+    result (u32, i64, u32) io_error
+      / alloc, fail oom, fail problem, fs.read, state, diverge :=
+  | pf file sep vsep vlf target data nr sum part ->
+    match fs.read_from file 65536 data with
+      | err cause -> err cause
+      | ok 0 -> (
+        match vec.len data with
+          | 0 -> ok (nr, sum, part)
+          | _ ->
+            ok (reduce_chunk32 pf (vec.view data) sep vsep vlf target 0 nr sum part)
+      )
+      | ok _ -> (
+        let v    := vec.view data;
+        let stop := prev_lf v (slice.len v);
+        match stop with
+          | 0 -> stream_reduce_loop32 pf file sep vsep vlf target data nr sum part
+          | _ when stop ≤ slice.len v -> (
+            let (nr2, sum2, part2) := reduce_chunk32 pf v[
+              0..stop
+            ] sep vsep vlf target 0 nr sum part;
+            let rest := vec.len data - stop;
+            retain_tail stop 0 data;
+            vec.truncate rest data;
+            stream_reduce_loop32 pf file sep vsep vlf target data nr2 sum2 part2
+          )
+          | _                         -> fail overflow
+      )
+
 let reduce_chunk :
   bytes -> u8 -> u32 -> u32 -> u32 -> i64 -> u32 ->
     (u32, i64, u32) / fail problem, diverge :=
@@ -733,7 +821,12 @@ let stream_reduce_open :
   u8 -> u32 -> mut (vec u8) -> ref fs.handle ->
     result (u32, i64, u32) io_error
       / alloc, fail oom, fail problem, fs.read, state, diverge :=
-  | sep target data file -> stream_reduce_loop file sep target data 0 0 0
+  | sep target data file -> match cpu.find avx2 with
+    | some pf ->
+      stream_reduce_loop32 pf file sep (simd.splat 32 sep) (
+        simd.splat 32 (u8 10)
+      ) target data 0 0 0
+    | none    -> stream_reduce_loop file sep target data 0 0 0
 
 let count_eq_chunk :
   bytes -> u8 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool ->
