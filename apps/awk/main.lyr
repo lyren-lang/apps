@@ -6,15 +6,15 @@ let env.core.(
   mem.(alloc, arena, mut, ref),
   num.(i64, u8, u32, u64),
   option.(none, option, some),
-  result.(err, ok),
+  result.(err, ok, result),
   text.(bytes, str, string),
 )
 
 let env.std.(
   fs,
   host.(
-    argument, exit, failure, gather_input, print, print_error, reason, success,
-    write_output
+    argument, exit, failure, gather_input, io_error, print, print_error, reason,
+    success, write_output
   ),
   vec,
 )
@@ -495,62 +495,204 @@ let drop_bits : u32 -> u32 -> (u32, u32) :=
   | n bits when 1 < n ∧ 0 < bits -> drop_bits (n - 1) (bits & (bits - 1))
   | n bits -> (n, bits)
 
+let read64 : bytes -> u32 -> u64 :=
+  | d at when 7 < slice.len d ∧ at < slice.len d - 7 ->
+    load_word d[
+      at
+    ] d[at + 1] d[at + 2] d[at + 3] d[at + 4] d[at + 5] d[at + 6] d[at + 7]
+  | _ _ -> 0
+
 let find_lf : bytes -> u32 -> u32 / diverge :=
-  | src pos when pos < slice.len src -> (
-    let data := src[pos..slice.len src];
-    match slice.len data with
-      | n when 31 < n -> (
-        let a := load_word
-          data[0] data[1] data[2] data[3] data[4] data[5] data[6] data[7];
-        let b := load_word
-          data[8] data[9] data[10] data[11] data[12] data[13] data[14] data[15];
-        let c := load_word
-          data[16] data[17] data[18] data[19] data[20] data[21] data[22] data[23];
-        let d := load_word
-          data[24] data[25] data[26] data[27] data[28] data[29] data[30] data[31];
-        let lf := breaks a | (breaks b << 8) | (breaks c << 16) | (breaks d << 24);
-        match lf with
-          | 0 -> find_lf src (pos + 32)
-          | _ -> pos + first_bit lf
-      )
-      | _             -> line_end src pos
+  | src pos when 31 < slice.len src ∧ pos < slice.len src - 31 -> (
+    let a  := read64 src pos;
+    let b  := read64 src (pos + 8);
+    let c  := read64 src (pos + 16);
+    let d  := read64 src (pos + 24);
+    let lf := breaks a | (breaks b << 8) | (breaks c << 16) | (breaks d << 24);
+    match lf with
+      | 0 -> find_lf src (pos + 32)
+      | _ -> pos + first_bit lf
   )
-  | _ pos -> pos
+  | src pos -> line_end src pos
 
 let bounds_rest : bytes -> u32 -> u8 -> u32 -> (u32, u32) / diverge :=
-  | src pos sep need when pos < slice.len src -> (
-    let data := src[pos..slice.len src];
-    match slice.len data with
-      | n when 31 < n -> (
-        let a := load_word
-          data[0] data[1] data[2] data[3] data[4] data[5] data[6] data[7];
-        let b := load_word
-          data[8] data[9] data[10] data[11] data[12] data[13] data[14] data[15];
-        let c := load_word
-          data[16] data[17] data[18] data[19] data[20] data[21] data[22] data[23];
-        let d := load_word
-          data[24] data[25] data[26] data[27] data[28] data[29] data[30] data[31];
-        let lf := breaks a | (breaks b << 8) | (breaks c << 16) | (breaks d << 24);
-        let fs := separators (u64 sep * 0x0101010101010101) a b c d;
-        match lf with
-          | 0 -> (
-            let (rem, hits) := drop_bits need fs;
-            match hits with
-              | 0 -> bounds_rest src (pos + 32) sep rem
-              | _ -> (pos + first_bit hits + 1, find_lf src (pos + 32))
-          )
-          | _ -> (
-            let end_off := first_bit lf;
-            let mask    := (lf & (0 - lf)) - 1;
-            let (_, hits) := drop_bits need (fs & mask);
-            match hits with
-              | 0 -> (pos + end_off, pos + end_off)
-              | _ -> (pos + first_bit hits + 1, pos + end_off)
-          )
+  | src pos sep need when 31 < slice.len src ∧ pos < slice.len src - 31 -> (
+    let a  := read64 src pos;
+    let b  := read64 src (pos + 8);
+    let c  := read64 src (pos + 16);
+    let d  := read64 src (pos + 24);
+    let lf := breaks a | (breaks b << 8) | (breaks c << 16) | (breaks d << 24);
+    let fs := separators (u64 sep * 0x0101010101010101) a b c d;
+    match lf with
+      | 0 -> (
+        let (rem, hits) := drop_bits need fs;
+        match hits with
+          | 0 -> bounds_rest src (pos + 32) sep rem
+          | _ -> (pos + first_bit hits + 1, find_lf src (pos + 32))
       )
-      | _             -> (seek src pos sep (need + 1), line_end src pos)
+      | _ -> (
+        let end_off := first_bit lf;
+        let mask    := (lf & (0 - lf)) - 1;
+        let (_, hits) := drop_bits need (fs & mask);
+        match hits with
+          | 0 -> (pos + end_off, pos + end_off)
+          | _ -> (pos + first_bit hits + 1, pos + end_off)
+      )
+  )
+  | src pos sep need when pos < slice.len src -> (
+    seek src pos sep (need + 1),
+    line_end src pos
   )
   | _ pos _ _ -> (pos, pos)
+
+let prev_lf : bytes -> u32 -> u32 :=
+  | b i when 0 < i ∧ i ≤ slice.len b -> (
+    match b[i - 1] with
+      | 10 -> i
+      | _  -> prev_lf b (i - 1)
+  )
+  | _ _ -> 0
+
+let retain_tail : u32 -> u32 -> mut (vec u8) -> () / state :=
+  | start i data when 0 < start ∧ i < vec.len data ∧ start + i < vec.len data -> (
+    data[i] := data[start + i];
+    retain_tail start (i + 1) data
+  )
+  | _ _ _ -> ()
+
+let reduce_chunk :
+  bytes -> u8 -> u32 -> u32 -> u32 -> i64 -> u32 ->
+    (u32, i64, u32) / fail problem, diverge :=
+  | b sep target i nr sum part when i < slice.len b -> (
+    let (start, end) := bounds b i sep target;
+    let (n, stop) := prefix b start 0;
+    match n with
+      | _ when start < stop ∧ n < 429496729 ∧ part ≤ 0xffffffff - n ->
+        reduce_chunk b sep target (end + 1) (nr + 1) sum (part + n)
+      | _ -> (
+        match end with
+          | _ when start ≤ end ∧ end ≤ slice.len b -> (
+            let x    := integer (field b[start..end] 0 sep 1);
+            let next := plus (flush sum part) x;
+            reduce_chunk b sep target (end + 1) (nr + 1) next 0
+          )
+          | _                                      -> fail overflow
+      )
+  )
+  | _ _ _ _ nr sum part -> (nr, sum, part)
+
+let stream_reduce_loop :
+  ref fs.handle -> u8 -> u32 -> mut (vec u8) -> u32 -> i64 -> u32 ->
+    result (u32, i64, u32) io_error
+      / alloc, fail oom, fail problem, fs.read, state, diverge :=
+  | file sep target data nr sum part -> match fs.read_from file 65536 data with
+    | err cause -> err cause
+    | ok 0 -> (
+      match vec.len data with
+        | 0 -> ok (nr, sum, part)
+        | _ -> ok (reduce_chunk (vec.view data) sep target 0 nr sum part)
+    )
+    | ok _ -> (
+      let v    := vec.view data;
+      let stop := prev_lf v (slice.len v);
+      match stop with
+        | 0 -> stream_reduce_loop file sep target data nr sum part
+        | _ when stop ≤ slice.len v -> (
+          let (nr2, sum2, part2) := reduce_chunk v[0..stop] sep target 0 nr sum part;
+          let rest := vec.len data - stop;
+          retain_tail stop 0 data;
+          vec.truncate rest data;
+          stream_reduce_loop file sep target data nr2 sum2 part2
+        )
+        | _                         -> fail overflow
+    )
+
+let stream_reduce_open :
+  u8 -> u32 -> mut (vec u8) -> ref fs.handle ->
+    result (u32, i64, u32) io_error
+      / alloc, fail oom, fail problem, fs.read, state, diverge :=
+  | sep target data file -> stream_reduce_loop file sep target data 0 0 0
+
+let count_eq_chunk :
+  bytes -> u8 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool ->
+    (u32, u32, u32, bool) / fail problem, diverge :=
+  | b sep target want skip_left i nr matched set
+    when 0 < skip_left ∧ i < slice.len b -> (
+      let end := find_lf b i;
+      count_eq_chunk b sep target want (skip_left - 1) (end + 1) (nr + 1) matched set
+    )
+  | b sep target want 0 i nr matched set when i < slice.len b -> (
+    let (start, end) := bounds b i sep target;
+    let (n, stop) := prefix b start 0;
+    match n with
+      | _ when start < stop ∧ n < 429496729 -> (
+        match n with
+          | _ when n = want ->
+            count_eq_chunk b sep target want 0 (end + 1) (nr + 1) (matched + 1) true
+          | _ -> count_eq_chunk b sep target want 0 (end + 1) (nr + 1) matched set
+      )
+      | _ -> (
+        match end with
+          | _ when start ≤ end ∧ end ≤ slice.len b -> (
+            let x := integer (field b[start..end] 0 sep 1);
+            match x with
+              | _ when x = i64 want ->
+                count_eq_chunk b sep target want 0 (end + 1) (nr + 1) (matched + 1) true
+              | _ -> count_eq_chunk b sep target want 0 (end + 1) (nr + 1) matched set
+          )
+          | _                                      -> fail overflow
+      )
+  )
+  | _ _ _ _ skip_left _ nr matched set -> (skip_left, nr, matched, set)
+
+let stream_count_loop :
+  ref fs.handle -> u8 -> u32 -> u32 -> mut (vec u8) -> u32 -> u32 -> u32 -> bool ->
+    result (u32, u32, bool) io_error
+      / alloc, fail oom, fail problem, fs.read, state, diverge :=
+  | file sep target want data skip_left nr matched set ->
+    match fs.read_from file 65536 data with
+      | err cause -> err cause
+      | ok 0 -> (
+        match vec.len data with
+          | 0 -> ok (nr, matched, set)
+          | _ -> (
+            let (_, nr2, m2, s2) := count_eq_chunk (
+              vec.view data
+            ) sep target want skip_left 0 nr matched set;
+            ok (nr2, m2, s2)
+          )
+      )
+      | ok _ -> (
+        let v    := vec.view data;
+        let stop := prev_lf v (slice.len v);
+        match stop with
+          | 0 -> stream_count_loop file sep target want data skip_left nr matched set
+          | _ when stop ≤ slice.len v -> (
+            let (sk2, nr2, m2, s2) := count_eq_chunk v[
+              0..stop
+            ] sep target want skip_left 0 nr matched set;
+            let rest := vec.len data - stop;
+            retain_tail stop 0 data;
+            vec.truncate rest data;
+            stream_count_loop file sep target want data sk2 nr2 m2 s2
+          )
+          | _                         -> fail overflow
+      )
+
+let stream_count_open :
+  u8 -> u32 -> u32 -> u32 -> mut (vec u8) -> ref fs.handle ->
+    result (u32, u32, bool) io_error
+      / alloc, fail oom, fail problem, fs.read, state, diverge :=
+  | sep target want skip_left data file ->
+    stream_count_loop file sep target want data skip_left 0 0 false
+
+let finish_independent : ref program -> bool :=
+  | p -> match p.finish with
+    | skip -> true
+    | (show (total,   _, _))   -> true
+    | (show (ordinal, _, _))   -> true
+    | (show (literal _, _, _)) -> true
+    | _                        -> false
 
 let bounds : bytes -> u32 -> u8 -> u32 -> (u32, u32) / diverge :=
   | src i _   1    -> (i, find_lf src i)
@@ -677,6 +819,39 @@ let stop : string -> exit / io :=
     failure 2
   )
 
+let stream_plan := (
+  | sp_none
+  | sp_reduce u32
+  | sp_count  (u32, u32, u32)
+)
+
+let choose_stream : ref program -> slice condition -> u8 -> stream_plan :=
+  | p tests sep when ¬(sep = 32) ∧ (sep < 48 ∨ 57 < sep) -> (
+    match finish_independent p with
+      | false -> sp_none
+      | true  -> match slice.len tests with
+        | 0 -> (
+          match p.body with
+            | add (column k) when 0 < k -> sp_reduce k
+            | _                         -> sp_none
+        )
+        | 1 -> (
+          let test := tests[0];
+          match (p.body, eq_column_lit (ref test)) with
+            | (add (literal 1), some (k, v)) -> sp_count (k, v, 0)
+            | _                              -> sp_none
+        )
+        | 2 -> (
+          let first  := tests[0];
+          let second := tests[1];
+          match (p.body, nr_skip (ref first), eq_column_lit (ref second)) with
+            | (add (literal 1), some skip_n, some (k, v)) -> sp_count (k, v, skip_n)
+            | _                                           -> sp_none
+        )
+        | _ -> sp_none
+  )
+  | _ _ _ -> sp_none
+
 let input :
   ref program -> slice condition -> u8 -> u32 ->
     exit / io, fs.read, alloc, state, fail oom, fail problem, diverge :=
@@ -686,17 +861,39 @@ let input :
     match argument (index + 1) with
       | some _ -> fail syntax
       | none   -> (
-        let loaded := match argument index with
-          | none     -> gather_input data
-          | some "-" -> gather_input data
-          | some path -> match fs.read_into (ref path) data with
-            | ok _      -> ok ()
-            | err cause -> err cause;
-        match loaded with
-          | err cause -> stop (reason cause)
-          | ok _ -> (
-            let _ := records p tests (vec.view data) sep;
-            success
+        let plan := choose_stream p tests sep;
+        match (argument index, plan) with
+          | (some path, sp_reduce k) when ¬(path = "-") -> (
+            match fs.open (ref path) (stream_reduce_open sep k data) with
+              | err cause -> stop (reason cause)
+              | ok (nr, sum, part) -> (
+                let _ := execute p.finish (str.bytes "") sep nr (
+                  flush sum part
+                ) (0 < nr);
+                success
+              )
+          )
+          | (some path, sp_count (k, v, skip_n)) when ¬(path = "-") -> (
+            match fs.open (ref path) (stream_count_open sep k v skip_n data) with
+              | err cause -> stop (reason cause)
+              | ok (nr, matched, set) -> (
+                let _ := execute p.finish (str.bytes "") sep nr (i64 matched) set;
+                success
+              )
+          )
+          | (arg_opt, _) -> (
+            let loaded := match arg_opt with
+              | none     -> gather_input data
+              | some "-" -> gather_input data
+              | some path -> match fs.read_into (ref path) data with
+                | ok _      -> ok ()
+                | err cause -> err cause;
+            match loaded with
+              | err cause -> stop (reason cause)
+              | ok _ -> (
+                let _ := records p tests (vec.view data) sep;
+                success
+              )
           )
       )
   )
