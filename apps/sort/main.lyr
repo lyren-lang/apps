@@ -2,7 +2,7 @@ let env.std.(
   cmp.(ordering, equal, less, greater, words),
   cpu,
   cpu.(avx2, has),
-  fs, host, num.u32,
+  fs, host, num.u32, num.u64,
   host.(exit, failure, success),
   vec,
 )
@@ -204,9 +204,10 @@ let end_line16 : bytes -> u32 -> simd u8 16 -> u32 / diverge :=
 
 let end_line32 : has avx2 -> bytes -> u32 -> simd u8 32 -> u32 / diverge :=
   | pf data i lf when 32 ≤ slice.len data -> (
-    match simd.any (simd.eq (simd.load data[0..32]) lf) with
+    let m := simd.eq (simd.load data[0..32]) lf;
+    match simd.any m with
       | false -> end_line32 pf data[32..slice.len data] (i + 32) lf
-      | true  -> end_line data i
+      | true  -> i + u32 (u64.trailing_zeros (u64 (simd.bitmask m)))
   )
   | _ data i _ -> end_line data i
 
