@@ -18,7 +18,7 @@ let env.std.(
     argument, print, exit, success, failure, warn, write_output, read_input_into,
     io_error, reason, missing, directory
   ),
-  text, vec,
+  num.u64, text, vec,
 )
 
 let desk    := arena 33554432
@@ -679,6 +679,25 @@ let pair_hit32 :
   )
   | _ _ i _ _ _ -> i
 
+let line_start32 : has avx2 -> bytes -> u32 -> u32 / diverge :=
+  | pf data i when 32 ≤ i ∧ i ≤ slice.len data -> (
+    let cur  := data[i - 32..slice.len data];
+    let bits := simd.bitmask (simd.eq (simd.load cur[0..32]) (simd.splat 32 (u8 10)));
+    match bits with
+      | 0 -> line_start32 pf data (i - 32)
+      | _ -> i - 31 + u32 (63 - u64.leading_zeros (u64 bits))
+  )
+  | _ data i -> line_start data i
+
+let locate32 : has avx2 -> bytes -> u32 -> u32 / diverge :=
+  | pf data i when 32 ≤ slice.len data -> (
+    let bits := simd.bitmask (simd.eq (simd.load data[0..32]) (simd.splat 32 (u8 10)));
+    match bits with
+      | 0 -> locate32 pf data[32..slice.len data] (i + 32)
+      | _ -> i + u32 (u64.trailing_zeros (u64 bits))
+  )
+  | _ data i -> i + next_byte data 0 10
+
 let filter_lines16 :
   bytes -> u32 -> bytes -> bool -> simd u8 16 -> simd u8 16 -> mut (vec u8) ->
     () / alloc, fail oom, state, diverge :=
@@ -704,9 +723,12 @@ let filter_lines32 :
     let at := pair_scan32 pf data start key p0 p1;
     match at with
       | i when i < slice.len data -> (
-        let first := line_start data at;
-        let stop  := next_byte data (at + slice.len key) 10 + 1;
-        let _     := match keep with
+        let first := line_start32 pf data at;
+        let from  := at + slice.len key;
+        let stop  := match from < slice.len data with
+          | true  -> locate32 pf data[from..slice.len data] from + 1
+          | false -> from + 1;
+        let _ := match keep with
           | true  -> put (span data first stop)  dst
           | false -> put (span data start first) dst;
         filter_lines32 pf data stop key keep p0 p1 dst
