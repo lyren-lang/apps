@@ -27,6 +27,30 @@ class GrepTests(unittest.TestCase):
         )
         self.assertEqual(self.search("-c", "ok", data=b"no\n", status=1), b"")
 
+    def test_pair_scan_across_blocks(self):
+        for offset in (0, 1, 7, 15, 16, 31, 32, 63):
+            with self.subTest(offset=offset):
+                pad = b"." * (65535 - offset)
+                line = pad + b"abxxa abaaba\r\n"
+                data = line + b"abxxa\naba\naba"
+                self.assertEqual(self.search("-c", "aba", data=data), b"3\n")
+                self.assertEqual(
+                    self.search("aba", data=data), line[:-2] + b"\naba\naba\n"
+                )
+                self.search("-c", "aba", data=line + b"aba\xff\n", status=2)
+
+    def test_prefix_alternatives_and_overlapping_starts(self):
+        miss = b"a" * 160 + b"bz :A4\n"
+        hit = b"aaabx :A4 :B3\n"
+        wide = "燕aaby :B9\n".encode()
+        data = miss + hit + wide + b"aabx :C2\n" + hit[:-1]
+        for pattern in ("aab(x|y).*:[AB][0-9]", "aa+b(x|y).*:[AB][0-9]"):
+            with self.subTest(pattern=pattern):
+                self.assertEqual(self.search(pattern, data=data), hit + wide + hit)
+                self.assertEqual(self.search("-c", pattern, data=data), b"3\n")
+                self.assertEqual(self.search(pattern, data=miss, status=1), b"")
+                self.search(pattern, data=miss + b"\xff\n", status=2)
+
     def test_expression(self):
         data = b"aa4 xx 432\naa7 123\nbb8zzz712\naa4 12\nzaa4 343\n"
         pattern = r"^(aa[3-5]|bb[89]).*[147][0-9]{2}$"

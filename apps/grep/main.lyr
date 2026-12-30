@@ -873,6 +873,16 @@ let short_pair_two : bytes -> bytes -> u32 -> u8 -> u8 -> u8 -> u32 :=
   )
   | data _ i first _ _ -> short data i first
 
+// Reuse the word scanner to locate the first hit inside a SIMD block.
+// The two accepted bytes are equal or differ in a single bit.
+let pair_in_block : u8 -> u8 -> u8 -> bytes -> bytes -> u32 / diverge :=
+  | first a b data later -> (
+    let mask := (255 ^ u64 (a ^ b)) * 0x0101010101010101;
+    paired mask (u64 a * 0x0101010101010101) (
+      u64 first * 0x0101010101010101
+    ) (bias first) 0 data later
+  )
+
 let pair_eq32 :
   has avx2 -> bytes -> bytes -> u32 -> u8 -> u8 -> simd u8 32 -> simd u8 32 ->
     simd u8 32 -> u32 / diverge :=
@@ -890,13 +900,13 @@ let pair_eq32 :
             i + 64
           ) first second v0 v1 v127
         | true  -> match simd.any m0 with
-          | true  -> i + short_pair_eq data later 0 first second
+          | true  -> i + pair_in_block first second second data later
           | false ->
             i
               + 32
-              + short_pair_eq data[
+              + pair_in_block first second second data[
                 32..slice.len data
-              ] later[32..slice.len later] 0 first second
+              ] later[32..slice.len later]
     )
   | pf data later i first second v0 v1 v127
     when 32 ≤ slice.len data ∧ 32 ≤ slice.len later -> (
@@ -908,9 +918,10 @@ let pair_eq32 :
           pair_eq32 pf data[32..slice.len data] later[32..slice.len later] (
             i + 32
           ) first second v0 v1 v127
-        | true  -> i + short_pair_eq data later 0 first second
+        | true  -> i + pair_in_block first second second data later
     )
-  | _ data later i first second _ _ _ -> i + short_pair_eq data later 0 first second
+  | _ data later i first second _ _ _ ->
+    i + pair_in_block first second second data later
 
 let pair_eq16 :
   bytes -> bytes -> u32 -> u8 -> u8 -> simd u8 16 -> simd u8 16 -> simd u8 16 ->
@@ -970,13 +981,13 @@ let pair_two32 :
             i + 64
           ) first sa sb v0 va vb v127
         | true  -> match simd.any m0 with
-          | true  -> i + short_pair_two data later 0 first sa sb
+          | true  -> i + pair_in_block first sa sb data later
           | false ->
             i
               + 32
-              + short_pair_two data[
+              + pair_in_block first sa sb data[
                 32..slice.len data
-              ] later[32..slice.len later] 0 first sa sb
+              ] later[32..slice.len later]
     )
   | pf data later i first sa sb v0 va vb v127
     when 32 ≤ slice.len data ∧ 32 ≤ slice.len later -> (
@@ -989,9 +1000,9 @@ let pair_two32 :
           pair_two32 pf data[32..slice.len data] later[32..slice.len later] (
             i + 32
           ) first sa sb v0 va vb v127
-        | true  -> i + short_pair_two data later 0 first sa sb
+        | true  -> i + pair_in_block first sa sb data later
     )
-  | _ data later i first sa sb _ _ _ _ -> i + short_pair_two data later 0 first sa sb
+  | _ data later i first sa sb _ _ _ _ -> i + pair_in_block first sa sb data later
 
 let pair_two16 :
   bytes -> bytes -> u32 -> u8 -> u8 -> u8 -> simd u8 16 -> simd u8 16 -> simd u8 16 ->
