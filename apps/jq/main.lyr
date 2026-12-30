@@ -1255,7 +1255,7 @@ let closing_scalar : u32 -> bytes -> u32 / diverge :=
   | _ _ -> 0xffffffff
 
 let closing_opt : u32 -> bytes -> u32 / diverge :=
-  | at data when at < slice.len data ∧ 8 ≤ slice.len data - at -> (
+  | at data when 7 < slice.len data ∧ at < slice.len data - 7 -> (
     let lo := half4 data[at] data[at + 1] data[at + 2] data[at + 3];
     let hi := half4 data[at + 4] data[at + 5] data[at + 6] data[at + 7];
     let w  := u64 lo | (u64 hi << 32);
