@@ -6,7 +6,7 @@ let env.core.(
   mem.(alloc, arena, mut, provider, ref),
   num.(f64, i64, u8, u32, u64),
   option.(none, option, some),
-  result.(err, ok),
+  result.(err, ok, result),
   simd.(simd),
   text.(bytes, str, string),
 )
@@ -14,7 +14,9 @@ let env.core.(
 let env.std.(
   cpu,
   cpu.(avx2, has),
-  encoding.hex, fs, host, num.f64,
+  encoding.hex, fs, host,
+  host.(io_error),
+  num.f64,
   num.f64.(infinite, nan),
   num.i64, num.u32, text, text.builder, vec,
 )
@@ -1771,27 +1773,218 @@ let process :
       | err message -> fail message
   )
 
+let prev_lf_jq : bytes -> u32 -> u32 :=
+  | b i when 0 < i ∧ i ≤ slice.len b -> (
+    match b[i - 1] with
+      | 10 -> i
+      | _  -> prev_lf_jq b (i - 1)
+  )
+  | _ _ -> 0
+
+let keep_tail : u32 -> u32 -> mut (vec u8) -> () / state :=
+  | start i data when 0 < start ∧ i < vec.len data ∧ start + i < vec.len data -> (
+    data[i] := data[start + i];
+    keep_tail start (i + 1) data
+  )
+  | _ _ _ -> ()
+
+let ndjson_stream_chunk :
+  provider -> ref mode -> ref plan -> bytes -> u32 -> mut (vec span) -> mut (vec u8) ->
+    () / io, alloc, fail oom, fail string, state, diverge :=
+  | room m p data at table page when at < slice.len data -> (
+    let (seen, next) := record_line_opt p.wanted at data table;
+    match next with
+      | 0xffffffff -> run_lines room m p true data at table page
+      | _ -> (
+        render_fast m p 0 data seen table page;
+        drain page;
+        ndjson_stream_chunk room m p data next table page
+      )
+  )
+  | _ _ _ _ _ _ _ -> ()
+
+let read_rest_file :
+  ref fs.handle -> mut (vec u8) ->
+    result () io_error / alloc, fail oom, fs.read, state, diverge :=
+  | file data -> match fs.read_from file 65536 data with
+    | err cause -> err cause
+    | ok 0      -> ok ()
+    | ok _      -> read_rest_file file data
+
+let stream_ndjson_file :
+  provider -> ref mode -> ref plan -> ref fs.handle -> mut (vec u8) -> mut (vec span) ->
+    mut (vec u8) ->
+    result () io_error / io, alloc, fail oom, fail string, fs.read, state, diverge :=
+  | room m p file data table page -> match fs.read_from file 65536 data with
+    | err cause -> err cause
+    | ok 0 -> (
+      let v := vec.view data;
+      match slice.len v with
+        | 0 -> (
+          flush page;
+          ok ()
+        )
+        | _ -> match valid_utf8 v with
+          | false -> (
+            flush page;
+            fail_s "invalid UTF-8"
+          )
+          | true  -> (
+            let at := solid 0 v;
+            ndjson_stream_chunk room m p v at table page;
+            flush page;
+            ok ()
+          )
+    )
+    | ok _ -> (
+      let v    := vec.view data;
+      let stop := prev_lf_jq v (slice.len v);
+      match stop with
+        | 0 -> stream_ndjson_file room m p file data table page
+        | cut when cut ≤ slice.len v -> (
+          let chunk := v[0..cut];
+          match valid_utf8 chunk with
+            | false -> (
+              flush page;
+              fail_s "invalid UTF-8"
+            )
+            | true  -> (
+              let at := solid 0 chunk;
+              ndjson_stream_chunk room m p chunk at table page;
+              let rest := vec.len data - cut;
+              keep_tail cut 0 data;
+              vec.truncate rest data;
+              stream_ndjson_file room m p file data table page
+            )
+        )
+        | _                          -> ok ()
+    )
+
+let from_file :
+  ref mode -> ref plan -> ref fs.handle ->
+    result () io_error / io, alloc, fail oom, fail string, fs.read, state, diverge :=
+  | m p file -> (
+    let room := arena 4294967295;
+    let data := mut (vec.empty_in room ());
+    match fs.read_from file 65536 data with
+      | err cause -> err cause
+      | ok 0      -> ok ()
+      | ok _ -> (
+        let v         := vec.view data;
+        let at        := solid 0 v;
+        let streaming := p.is_fast
+          ∧ (¬p.is_each)
+          ∧ at < slice.len v
+          ∧ decide_bool (byte at v = 123);
+        match streaming with
+          | false -> (
+            match read_rest_file file data with
+              | err cause -> err cause
+              | ok _ -> (
+                let all := vec.view data;
+                match valid_utf8 all with
+                  | false -> fail_s "invalid UTF-8"
+                  | true  -> (
+                    process room m p all;
+                    ok ()
+                  )
+              )
+          )
+          | true  -> (
+            let stop := prev_lf_jq v (slice.len v);
+            match stop with
+              | 0 -> (
+                match read_rest_file file data with
+                  | err cause -> err cause
+                  | ok _ -> (
+                    let all := vec.view data;
+                    match valid_utf8 all with
+                      | false -> fail_s "invalid UTF-8"
+                      | true  -> (
+                        process room m p all;
+                        ok ()
+                      )
+                  )
+              )
+              | cut when cut ≤ slice.len v -> (
+                let first_chunk := v[0..cut];
+                match valid_utf8 first_chunk with
+                  | false -> fail_s "invalid UTF-8"
+                  | true  -> (
+                    let table := mut (vec.empty_in room ());
+                    let page  := mut (vec.empty_in room ());
+                    vec.grow 64 empty_span table;
+                    let (_, probe) := record_line_opt p.wanted at first_chunk table;
+                    match probe with
+                      | 0xffffffff -> (
+                        match read_rest_file file data with
+                          | err cause -> err cause
+                          | ok _ -> (
+                            let all := vec.view data;
+                            match valid_utf8 all with
+                              | false -> fail_s "invalid UTF-8"
+                              | true  -> (
+                                process room m p all;
+                                ok ()
+                              )
+                          )
+                      )
+                      | _ -> (
+                        ndjson_stream_chunk room m p first_chunk at table page;
+                        let rest := vec.len data - cut;
+                        keep_tail cut 0 data;
+                        vec.truncate rest data;
+                        stream_ndjson_file room m p file data table page
+                      )
+                  )
+              )
+              | _ -> (
+                match read_rest_file file data with
+                  | err cause -> err cause
+                  | ok _ -> (
+                    let all := vec.view data;
+                    match valid_utf8 all with
+                      | false -> fail_s "invalid UTF-8"
+                      | true  -> (
+                        process room m p all;
+                        ok ()
+                      )
+                  )
+              )
+          )
+      )
+  )
+
 let file :
   ref mode -> ref plan -> ref string ->
     () / io, alloc, fail oom, fail string, fs.read, state, diverge :=
-  | m p name -> (
-    let room := arena 4294967295;
-    let data := mut (vec.empty_in room ());
-    let res  := match string.view name with
-      | "-" -> (
-        match host.gather_input data with
-          | ok _      -> ok ()
-          | err cause -> err (host.reason cause)
-      )
-      | _   -> match fs.read_into name data with
-        | ok _      -> ok ()
-        | err cause -> err "${name}: ${host.reason cause}";
-    match res with
-      | err msg -> fail msg
-      | ok _    -> match valid_utf8 (vec.view data) with
-        | false -> fail_s "invalid UTF-8"
-        | true  -> process room m p (vec.view data)
-  )
+  | m p name -> match string.view name with
+    | "-" -> (
+      let room := arena 4294967295;
+      let data := mut (vec.empty_in room ());
+      match host.gather_input data with
+        | err cause -> fail (host.reason cause)
+        | ok _ -> match valid_utf8 (vec.view data) with
+          | false -> fail_s "invalid UTF-8"
+          | true  -> process room m p (vec.view data)
+    )
+    | _   -> (
+      match p.is_fast ∧ (¬p.is_each) with
+        | true  -> (
+          match fs.open name (from_file m p) with
+            | err cause -> fail "${name}: ${host.reason cause}"
+            | ok _      -> ()
+        )
+        | false -> (
+          let room := arena 4294967295;
+          let data := mut (vec.empty_in room ());
+          match fs.read_into name data with
+            | err cause -> fail "${name}: ${host.reason cause}"
+            | ok _ -> match valid_utf8 (vec.view data) with
+              | false -> fail_s "invalid UTF-8"
+              | true  -> process room m p (vec.view data)
+        )
+    )
 
 let files :
   u32 -> ref mode -> ref plan ->
