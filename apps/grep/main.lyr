@@ -1130,8 +1130,8 @@ let lines_loop32 :
     mut builder.builder -> simd u8 32 -> simd u8 32 ->
     result u64 io_error / alloc, fail oom, io, state, diverge :=
   | pf count search re prefix n at data out vlf v127 when at < slice.len data -> (
-    let start := line_start32 pf data at 0   vlf;
-    let end   := line_end32   pf data at vlf v127;
+    let start := at;
+    let end   := line_end32 pf data at vlf v127;
     match step count search re prefix n (part start end data) out with
       | err cause -> err cause
       | ok next   ->
@@ -1152,8 +1152,8 @@ let lines_loop16 :
     mut builder.builder -> simd u8 16 -> simd u8 16 ->
     result u64 io_error / alloc, fail oom, io, state, diverge :=
   | count search re prefix n at data out vlf v127 when at < slice.len data -> (
-    let start := line_start16 data at 0   vlf;
-    let end   := line_end16   data at vlf v127;
+    let start := at;
+    let end   := line_end16 data at vlf v127;
     match step count search re prefix n (part start end data) out with
       | err cause -> err cause
       | ok next -> lines_loop16 count search re prefix next (end + 1) data out vlf v127
