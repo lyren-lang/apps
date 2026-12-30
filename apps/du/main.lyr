@@ -1,25 +1,26 @@
 let env.core.(
+  array.(vec),
   bool.(bool, true, false),
   mem.(arena, mut, ref, alloc),
   failure.(oom),
   effect.(fail, diverge, state),
-  num.(u64),
+  num.(u32, u64),
   option.(none, some),
   text.(string, str),
   result.(ok, err, result),
 )
-let env.std.(
-  fs, fs.path, host,
-  host.(exit, failure, success),
-  list,
-  list.(cons, list, nil),
-  text, text.builder,
-)
+
+let env.std.(fs, fs.path, host, host.(exit, failure, success), text, text.builder)
 
 let output_space := arena 1048576
 
+let arg_space    := arena 1048576
+
 let main : () -> exit / alloc, fail oom, io, fs.read, state, diverge :=
-  | () -> options false false nil (host.arguments ())
+  | () -> (
+    let paths := mut (vec.empty_in arg_space ());
+    options 0 false false false paths
+  )
 
 let usage : ref string -> exit / io :=
   | message -> (
@@ -27,43 +28,63 @@ let usage : ref string -> exit / io :=
     failure 2
   )
 
+let push_path : string -> mut (vec string) -> () / alloc, fail oom, state :=
+  | item paths -> match vec.push item paths with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
 let options :
-  bool -> bool -> list string -> list string ->
+  u32 -> bool -> bool -> bool -> mut (vec string) ->
     exit / alloc, fail oom, io, fs.read, state, diverge :=
-  | bytes summary paths nil -> run bytes summary (list.reverse paths)
-  | bytes summary paths (cons (arg, rest)) -> match string.view arg with
-    | "--help" -> (
-      match host.print "Usage: ldu [-j 1] -b [-s] [--] [PATH]...\n  -b  apparent bytes per directory or file operand (default path .)\n  -s  only show operand totals\n" with
-        | ok () -> success
-        | err _ -> failure 1
-    )
-    | "-b"     -> options true  summary paths rest
-    | "--block-bytes" -> options true  summary paths rest
-    | "-s"            -> options bytes true    paths rest
-    | "--summarize"   -> options bytes true    paths rest
-    | "-sb"           -> options true  true    paths rest
-    | "-bs"           -> options true  true    paths rest
-    | "-j" -> (
-      match rest with
-        | cons (count, more) when text.equal "1" (string.view count) ->
-          options bytes summary paths more
-        | _ -> usage "ldu: expected -j 1\n"
-    )
-    | "--" -> run bytes summary (list.append rest (list.reverse paths))
-    | word when text.starts "-" word -> usage "ldu: unsupported option (see --help)\n"
-    | _                              -> options bytes summary (cons (arg, paths)) rest
+  | i bytes summary rest_only paths -> match host.argument i with
+    | none     -> run bytes summary paths
+    | some arg -> match rest_only with
+      | true  -> (
+        push_path arg paths;
+        options (i + 1) bytes summary true paths
+      )
+      | false -> match string.view arg with
+        | "--help" -> (
+          match host.print "Usage: ldu [-j 1] -b [-s] [--] [PATH]...\n  -b  apparent bytes per directory or file operand (default path .)\n  -s  only show operand totals\n" with
+            | ok () -> success
+            | err _ -> failure 1
+        )
+        | "-b"     -> options (i + 1) true  summary false paths
+        | "--block-bytes" -> options (i + 1) true  summary false paths
+        | "-s"            -> options (i + 1) bytes true    false paths
+        | "--summarize"   -> options (i + 1) bytes true    false paths
+        | "-sb"           -> options (i + 1) true  true    false paths
+        | "-bs"           -> options (i + 1) true  true    false paths
+        | "-j" -> (
+          match host.argument (i + 1) with
+            | some count when text.equal "1" (string.view count) ->
+              options (i + 2) bytes summary false paths
+            | _ -> usage "ldu: expected -j 1\n"
+        )
+        | "--" -> options (i + 1) bytes summary true paths
+        | word when text.starts "-" word ->
+          usage "ldu: unsupported option (see --help)\n"
+        | _ -> (
+          push_path arg paths;
+          options (i + 1) bytes summary false paths
+        )
 
 let run :
-  bool -> bool -> list string -> exit / alloc, fail oom, io, fs.read, state, diverge :=
-  | false _ _          -> usage "ldu: specify -b for apparent bytes\n"
-  | true summary nil   -> run_roots summary (cons (".", nil))
-  | true summary paths -> run_roots summary paths
+  bool -> bool -> mut (vec string) ->
+    exit / alloc, fail oom, io, fs.read, state, diverge :=
+  | false _ _ -> usage "ldu: specify -b for apparent bytes\n"
+  | true summary paths -> (
+    let _ := match vec.len paths with
+      | 0 -> push_path "." paths
+      | _ -> ();
+    run_roots summary paths
+  )
 
 let run_roots :
-  bool -> list string -> exit / alloc, fail oom, io, fs.read, state, diverge :=
+  bool -> ref (vec string) -> exit / alloc, fail oom, io, fs.read, state, diverge :=
   | summary paths -> (
     let out    := mut (builder.empty_in output_space);
-    let status := roots summary success paths out;
+    let status := roots summary success 0 paths out;
     match flush out with
       | true  -> status
       | false -> failure 1
@@ -82,13 +103,14 @@ let flush : mut builder.builder -> bool / io, state :=
     )
 
 let roots :
-  bool -> exit -> list string -> mut builder.builder ->
+  bool -> exit -> u32 -> ref (vec string) -> mut builder.builder ->
     exit / alloc, fail oom, io, fs.read, state, diverge :=
-  | _ status nil _ -> status
-  | summary status (cons (name, rest)) out ->
-    match operand summary (string.view name) false out with
-      | (_, true)  -> roots summary status rest out
-      | (_, false) -> roots summary (failure 1) rest out
+  | summary status i paths out when i < vec.len paths -> (
+    match operand summary (string.view paths[i]) false out with
+      | (_, true)  -> roots summary status (i + 1) paths out
+      | (_, false) -> roots summary (failure 1) (i + 1) paths out
+  )
+  | _ status _ _ _ -> status
 
 let problem :
   ref string -> host.io_error -> mut builder.builder ->
