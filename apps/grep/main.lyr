@@ -19,8 +19,15 @@ let env.std.(
     argument, exit, failure, io_error, named, print, read_input_into, reason, success,
     warn, write_output
   ),
-  regex.flow, regex.syntax, regex.tree,
-  regex.code.(accepts, class_of, code, into_at, starts_text, step_at, take),
+  regex.flow, regex.syntax,
+  regex.tree.(
+    both, either, group, letters, message, nothing, place, problem, regular, repeat,
+    tried, tree
+  ),
+  regex.code.(
+    accepts, class_of, code, done, fork, into_at, note, pass, probe, starts_text,
+    step_at, take
+  ),
   regex.states, text, text.builder,
 )
 
@@ -43,10 +50,10 @@ let error : ref string -> exit / io :=
 
 let options :
   u32 -> bool -> bool -> bool -> exit / alloc, fail oom, fs.read, io, state, diverge :=
-  | i count fixed done -> match argument i with
+  | i count fixed ended -> match argument i with
     | none     -> error "${usage}"
     | some arg -> match string.view arg with
-      | form when done -> run (i + 1) count fixed form
+      | form when ended -> run (i + 1) count fixed form
       | "--help" -> (
         match print "${usage}" with
           | ok _      -> success
@@ -61,25 +68,521 @@ let options :
       | form -> run (i + 1) count fixed form
 
 let compiled := (
-  later   : bool,
-  lead    : option u8,
-  machine : states.machine,
-  masks   : vec u8
+  later    : bool,
+  lead     : option u8,
+  prefix   : vec u64,
+  split_on : bool,
+  pcode    : vec u32,
+  pmasks   : vec u64,
+  scode    : vec u32,
+  smasks   : vec u64,
+  mark     : option u8,
+  anchor   : vec u8,
+  adist    : u32,
+  machine  : states.machine,
+  masks    : vec u8
 )
 
-let compile : str -> compiled / alloc, fail oom, fail tree.problem, state, diverge :=
+let same_u32 : u32 -> u32 -> bool :=
+  | a b -> decide_bool (a = b)
+
+let stop_prefix : u64 := 0x8000000000000000
+
+let all_prefix : u64 := 0xffffffffffffffff
+
+let prefix_full : u64 -> bool :=
+  | word -> decide_bool (word = all_prefix)
+
+// All bytes but the line feed: nothing to filter on a line without one.
+let prefix_wide : u64 -> u64 -> u64 -> u64 -> bool :=
+  | a b c d -> prefix_full (a | 0x400) ∧ prefix_full b ∧ prefix_full c ∧ prefix_full d
+
+// Walk the compiled steps from one state and collect the take states that
+// every match must reach before the abort flag says the prefix is unknown.
+let prefix_expand : u64 -> u64 -> u32 -> u32 -> ref code -> (u64, u64) / diverge :=
+  | seen takes state count c when state < count ∧ count < 63 ∧ state < 64 -> (
+    match (seen >> state) & 1 with
+      | 1 -> (seen, takes)
+      | _ -> (
+        let seen := seen | (u64 1 << state);
+        match step_at state c with
+          | note (_, next) -> prefix_expand seen takes next count c
+          | fork (a, b)    -> (
+            let (after, found) := prefix_expand seen takes a count c;
+            match after & stop_prefix with
+              | 0 -> prefix_expand after found b count c
+              | _ -> (after, found)
+          )
+          | take _  -> (seen, takes | (u64 1 << state))
+          | done    -> (seen | stop_prefix, takes)
+          | pass _  -> (seen | stop_prefix, takes)
+          | probe _ -> (seen | stop_prefix, takes)
+      )
+  )
+  | seen takes state count _ -> match state < count ∧ count < 63 with
+    | true  -> (seen, takes)
+    | false -> (seen | stop_prefix, takes)
+
+let prefix_expand_all :
+  u64 -> u64 -> u64 -> u32 -> u32 -> ref code -> (u64, u64) / diverge :=
+  | seen takes pending state count c when state < count ∧ state < 64 -> (
+    match (pending >> state) & 1 with
+      | 1 -> (
+        let (after, found) := prefix_expand seen takes state count c;
+        prefix_expand_all after found pending (state + 1) count c
+      )
+      | _ -> prefix_expand_all seen takes pending (state + 1) count c
+  )
+  | seen takes _ _ _ _ -> (seen, takes)
+
+let prefix_accepts : u64 -> u32 -> u32 -> u32 -> ref code -> bool / diverge :=
+  | active state count byte c when state < count ∧ state < 64 ∧ byte < 256 -> (
+    match (active >> state) & 1 with
+      | 1 -> (
+        match step_at state c with
+          | take (set, _) -> (
+            match accepts set (class_of (u8 byte) c) c with
+              | true  -> true
+              | false -> prefix_accepts active (state + 1) count byte c
+          )
+          | _             -> prefix_accepts active (state + 1) count byte c
+      )
+      | _ -> prefix_accepts active (state + 1) count byte c
+  )
+  | _ _ _ _ _ -> false
+
+let prefix_word : u32 -> u64 -> u32 -> u32 -> ref code -> u64 / diverge :=
+  | base active count bit c when bit < 64 -> (
+    let found := match prefix_accepts active 0 count (base + bit) c with
+      | true  -> u64 1 << bit
+      | false -> u64 0;
+    (found | prefix_word base active count (bit + 1) c)
+  )
+  | _ _ _ _ _ -> 0
+
+let prefix_next : u64 -> u32 -> u32 -> ref code -> u64 / diverge :=
+  | active state count c when state < count ∧ state < 64 -> (
+    let rest := prefix_next active (state + 1) count c;
+    match (active >> state) & 1 with
+      | 1 -> (
+        match step_at state c with
+          | take (_, next) -> (
+            match next < 63 with
+              | true  -> (rest | (u64 1 << next))
+              | false -> rest
+          )
+          | _              -> rest
+      )
+      | _ -> rest
+  )
+  | _ _ _ _ -> 0
+
+let push_prefix :
+  u64 -> u64 -> u64 -> u64 -> mut (vec u64) -> () / alloc, fail oom, state :=
+  | a b c d rows -> match vec.push a rows with
+    | err _ -> fail (oom ())
+    | ok _  -> match vec.push b rows with
+      | err _ -> fail (oom ())
+      | ok _  -> match vec.push c rows with
+        | err _ -> fail (oom ())
+        | ok _  -> match vec.push d rows with
+          | err _ -> fail (oom ())
+          | ok _  -> ()
+
+let prefix_rows :
+  u64 -> u32 -> u32 -> ref code -> mut (vec u64) ->
+    () / alloc, fail oom, state, diverge :=
+  | active left count c rows
+    when 0 < left ∧ ((active & stop_prefix) = 0) ∧ ¬(active = 0) -> (
+      let w0 := prefix_word 0   active count 0 c;
+      let w1 := prefix_word 64  active count 0 c;
+      let w2 := prefix_word 128 active count 0 c;
+      let w3 := prefix_word 192 active count 0 c;
+      match prefix_full w0 ∧ prefix_full w1 ∧ prefix_full w2 ∧ prefix_full w3 with
+        | true  -> ()
+        | false -> (
+          match prefix_wide w0 w1 w2 w3 with
+            | true  -> ()
+            | false -> (
+              push_prefix w0 w1 w2 w3 rows;
+              let next := prefix_next active 0 count c;
+              let (seen, found) := prefix_expand_all 0 0 next 0 count c;
+              match seen & stop_prefix with
+                | 0 -> prefix_rows found (left - 1) count c rows
+                | _ -> ()
+            )
+        )
+    )
+  | _ _ _ _ _ -> ()
+
+let build_prefix : ref code -> mut (vec u64) -> () / alloc, fail oom, state, diverge :=
+  | c rows -> (
+    let count := vec.len c.steps;
+    match count < 63 with
+      | false -> ()
+      | true  -> (
+        let (seen, active) := prefix_expand 0 0 c.entry count c;
+        match seen & stop_prefix with
+          | 0 -> prefix_rows active 6 count c rows
+          | _ -> ()
+      )
+  )
+
+let tree_ascii : u32 -> u32 -> ref tree -> bool / diverge :=
+  | from to t when from < to ∧ to ≤ vec.len t.ranges -> (
+    let r := t.ranges[from];
+    match r.to ≤ 127 with
+      | true  -> tree_ascii (from + 1) to t
+      | false -> false
+  )
+  | _ _ _ -> true
+
+let node_shape : ref tree -> u32 -> (u32, u32, u32, u32) / diverge :=
+  | t node when node < vec.len t.nodes -> (
+    match t.nodes[node] with
+      | nothing            -> (0, 0,    0,  0)
+      | letters (from, to) -> (1, from, to, 0)
+      | place _            -> (2, 0,    0,  0)
+      | both (a, b)        -> (3, a,    b,  0)
+      | either (a, b)      -> (4, a,    b,  0)
+      | repeat (body, low, high, _) -> (5, body, low, high)
+      | group (_, body)             -> (6, body, 0,   0)
+      | tried _ -> (7, 0,    0,   0)
+  )
+  | _ _ -> (8, 0, 0, 0)
+
+let tree_fixed : u32 -> ref tree -> u32 / diverge :=
+  | node t when node < vec.len t.nodes -> (
+    let (kind, a, b, _) := node_shape t node;
+    match kind with
+      | 0 -> 0
+      | 1 -> (
+        match (a < b) ∧ (b ≤ vec.len t.ranges) with
+          | false -> 0xffffffff
+          | true  -> (
+            match tree_ascii a b t with
+              | true  -> 1
+              | false -> 0xffffffff
+          )
+      )
+      | 3 -> (
+        let la := tree_fixed a t;
+        let lb := tree_fixed b t;
+        match (la < 0xffffffff) ∧ (lb < 0xffffffff) ∧ (la + lb < 1024) with
+          | true  -> la + lb
+          | false -> 0xffffffff
+      )
+      | 4 -> (
+        let la := tree_fixed a t;
+        let lb := tree_fixed b t;
+        match same_u32 la lb ∧ (la < 0xffffffff) with
+          | true  -> la
+          | false -> 0xffffffff
+      )
+      | 6 -> tree_fixed a t
+      | _ -> 0xffffffff
+  )
+  | _ _ -> 0xffffffff
+
+let as_byte : u32 -> option u8 :=
+  | x when x < 128 -> some (u8 x)
+  | _              -> none
+
+let single_byte : u32 -> ref tree -> option u8 / diverge :=
+  | node t when node < vec.len t.nodes -> (
+    let (kind, from, to, _) := node_shape t node;
+    match kind with
+      | 1 -> (
+        match same_u32 to (from + 1) with
+          | false -> none
+          | true  -> (
+            match from < vec.len t.ranges with
+              | false -> none
+              | true  -> (
+                let r := t.ranges[from];
+                match same_u32 r.from r.to with
+                  | true  -> as_byte r.from
+                  | false -> none
+              )
+          )
+      )
+      | _ -> none
+  )
+  | _ _ -> none
+
+let push_byte : u8 -> mut (vec u8) -> () / alloc, fail oom, state :=
+  | b out -> match vec.push b out with
+    | err _ -> fail (oom ())
+    | ok _  -> ()
+
+let anchor_scan :
+  u32 -> u32 -> slice u32 -> ref tree -> mut (vec u8) ->
+    () / alloc, fail oom, state, diverge :=
+  | i stop nodes t out when i < stop ∧ i < slice.len nodes -> (
+    match single_byte nodes[i] t with
+      | some b -> (
+        push_byte b out;
+        anchor_scan (i + 1) stop nodes t out
+      )
+      | none   -> ()
+  )
+  | _ _ _ _ _ -> ()
+
+let wild_ranges : u32 -> u32 -> ref tree -> bool / diverge :=
+  | from to t when from < to ∧ to ≤ vec.len t.ranges ∧ from + 1 < vec.len t.ranges -> (
+    match same_u32 (to - from) 2 with
+      | false -> false
+      | true  -> (
+        let a := t.ranges[from];
+        let b := t.ranges[from + 1];
+        same_u32 a.from 0
+          ∧ same_u32 a.to 9
+          ∧ same_u32 b.from 11
+          ∧ same_u32 b.to 0x10ffff
+      )
+  )
+  | _ _ _ -> false
+
+let wild_node : u32 -> ref tree -> bool / diverge :=
+  | node t when node < vec.len t.nodes -> (
+    let (kind, body, low, high) := node_shape t node;
+    match kind with
+      | 5 -> (
+        match same_u32 low 0 ∧ same_u32 high 0xffffffff with
+          | false -> false
+          | true  -> (
+            match body < vec.len t.nodes with
+              | false -> false
+              | true  -> (
+                let (inner, from, to, _) := node_shape t body;
+                match inner with
+                  | 1 -> wild_ranges from to t
+                  | _ -> false
+              )
+          )
+      )
+      | _ -> false
+  )
+  | _ _ -> false
+
+let push_body : u32 -> u32 -> mut (vec u32) -> () / alloc, fail oom, state :=
+  | body count out when 0 < count -> (
+    match vec.push body out with
+      | err _ -> fail (oom ())
+      | ok _  -> push_body body (count - 1) out
+  )
+  | _ _ _ -> ()
+
+let flatten :
+  u32 -> ref tree -> mut (vec u32) -> () / alloc, fail oom, state, diverge :=
+  | node t out when node < vec.len t.nodes -> (
+    let (kind, a, b, c) := node_shape t node;
+    match kind with
+      | 3 -> (
+        flatten a t out;
+        flatten b t out
+      )
+      | 5 -> (
+        match same_u32 b c ∧ (c ≤ 16) with
+          | true  -> push_body a c out
+          | false -> (
+            match vec.push node out with
+              | err _ -> fail (oom ())
+              | ok _  -> ()
+          )
+      )
+      | _ -> (
+        match vec.push node out with
+          | err _ -> fail (oom ())
+          | ok _  -> ()
+      )
+  )
+  | _ _ _ -> ()
+
+let find_wild : u32 -> u32 -> u32 -> slice u32 -> ref tree -> (u32, u32) / diverge :=
+  | i at count nodes t when i < slice.len nodes -> (
+    let hit := wild_node nodes[i] t;
+    let at2 := match hit with
+      | true  -> (
+        match at with
+          | 0xffffffff -> i
+          | _          -> at
+      )
+      | false -> at;
+    let c2 := match hit with
+      | true  -> count + 1
+      | false -> count;
+    find_wild (i + 1) at2 c2 nodes t
+  )
+  | _ at count _ _ -> (at, count)
+
+let set_bytes : u32 -> u32 -> u64 -> u64 -> (u64, u64) / diverge :=
+  | from to w0 w1 when from ≤ to ∧ to < 128 -> (
+    let bit := u64 1 << (from & 63);
+    let (n0, n1) := match from < 64 with
+      | true  -> (w0 | bit, w1)
+      | false -> (w0, w1 | bit);
+    set_bytes (from + 1) to n0 n1
+  )
+  | _ _ w0 w1 -> (w0, w1)
+
+let set_range : u32 -> u32 -> u64 -> u64 -> ref tree -> (u64, u64) / diverge :=
+  | i stop w0 w1 t when i < stop ∧ i < vec.len t.ranges -> (
+    let r := t.ranges[i];
+    let (a, b) := set_bytes r.from r.to w0 w1;
+    set_range (i + 1) stop a b t
+  )
+  | _ _ w0 w1 _ -> (w0, w1)
+
+let letter_mask : u32 -> u32 -> ref tree -> (u64, u64) / diverge :=
+  | from to t when from ≤ to ∧ to ≤ vec.len t.ranges -> (
+    set_range from to (u64 0) (u64 0) t
+  )
+  | _ _ _ -> (u64 0, u64 0)
+
+let push_code :
+  u32 -> u32 -> u32 -> u32 -> mut (vec u32) -> () / alloc, fail oom, state :=
+  | a b c d code -> match vec.push a code with
+    | err _ -> fail (oom ())
+    | ok _  -> match vec.push b code with
+      | err _ -> fail (oom ())
+      | ok _  -> match vec.push c code with
+        | err _ -> fail (oom ())
+        | ok _  -> match vec.push d code with
+          | err _ -> fail (oom ())
+          | ok _  -> ()
+
+let push_masks2 : u64 -> u64 -> mut (vec u64) -> () / alloc, fail oom, state :=
+  | a b masks -> match vec.push a masks with
+    | err _ -> fail (oom ())
+    | ok _  -> match vec.push b masks with
+      | err _ -> fail (oom ())
+      | ok _  -> ()
+
+let patch_code : u32 -> u32 -> mut (vec u32) -> () / state :=
+  | i value code when i < vec.len code -> (
+    code[i] := value;
+    ()
+  )
+  | _ _ _ -> ()
+
+let emit_node :
+  u32 -> ref tree -> mut (vec u32) -> mut (vec u64) ->
+    () / alloc, fail oom, state, diverge :=
+  | node t code masks when node < vec.len t.nodes -> (
+    let (kind, a, b, _) := node_shape t node;
+    match kind with
+      | 0 -> ()
+      | 1 -> (
+        let (w0, w1) := letter_mask a b t;
+        let which := vec.len masks >> 1;
+        push_masks2 w0 w1 masks;
+        push_code 0 which 0 0 code
+      )
+      | 3 -> (
+        emit_node a t code masks;
+        emit_node b t code masks
+      )
+      | 4 -> (
+        let choice := vec.len code >> 2;
+        push_code 1 0 0 0 code;
+        let first := vec.len code >> 2;
+        emit_node a t code masks;
+        push_code 2 0 0 0 code;
+        let second := vec.len code >> 2;
+        emit_node b t code masks;
+        push_code 2 0 0 0 code;
+        let after := vec.len code >> 2;
+        patch_code (choice * 4 + 1) first  code;
+        patch_code (choice * 4 + 2) second code;
+        patch_code (choice * 4 + 3) after  code
+      )
+      | 6 -> emit_node a t code masks
+      | _ -> ()
+  )
+  | _ _ _ _ -> ()
+
+let emit_seq :
+  u32 -> u32 -> slice u32 -> ref tree -> mut (vec u32) -> mut (vec u64) ->
+    () / alloc, fail oom, state, diverge :=
+  | i stop nodes t code masks when i < stop ∧ i < slice.len nodes -> (
+    emit_node nodes[i] t code masks;
+    emit_seq (i + 1) stop nodes t code masks
+  )
+  | _ _ _ _ _ _ -> ()
+
+let valid_seq : u32 -> u32 -> slice u32 -> ref tree -> bool / diverge :=
+  | i stop nodes t when i < stop ∧ i < slice.len nodes -> (
+    match tree_fixed nodes[i] t with
+      | 0xffffffff -> false
+      | 0          -> false
+      | _          -> valid_seq (i + 1) stop nodes t
+  )
+  | _ _ _ _ -> true
+
+let split_of :
+  ref tree -> mut (vec u32) -> mut (vec u64) -> mut (vec u32) -> mut (vec u64) ->
+    mut (vec u8) -> (bool, option u8) / alloc, fail oom, state, diverge :=
+  | t pcode pmasks scode smasks anchor -> (
+    let flat := mut (vec.empty_in desk ());
+    flatten t.top t flat;
+    let nodes := vec.view flat;
+    let (at, count) := find_wild 0 0xffffffff 0 nodes t;
+    match same_u32 count 1 ∧ ¬same_u32 at 0xffffffff ∧ (
+      0 < at
+    ) ∧ (at + 1 < slice.len nodes) with
+      | false -> (false, none)
+      | true  -> (
+        match valid_seq 0 at nodes t with
+          | false -> (false, none)
+          | true  -> (
+            match valid_seq (at + 1) (slice.len nodes) nodes t with
+              | false -> (false, none)
+              | true  -> (
+                emit_seq 0 at nodes t pcode pmasks;
+                push_code 2 0 0 0 pcode;
+                emit_seq (at + 1) (slice.len nodes) nodes t scode smasks;
+                push_code 2 0 0 0 scode;
+                anchor_scan 0 at nodes t anchor;
+                (true, single_byte nodes[at + 1] t)
+              )
+          )
+      )
+  )
+
+let compile : str -> compiled / alloc, fail oom, fail problem, state, diverge :=
   | source -> (
-    let t     := syntax.read desk tree.regular source;
+    let t     := syntax.read desk regular source;
     let c     := flow.compile desk t;
     let later := ¬starts_text c.entry c;
     let lead  := match step_at c.entry c with
       | take (set, _) when later -> singleton 0 none set c
       | _                        -> none;
+    let rows := mut (vec.empty_in desk ());
+    build_prefix c rows;
+    let pcode  := mut (vec.empty_in desk ());
+    let pmasks := mut (vec.empty_in desk ());
+    let scode  := mut (vec.empty_in desk ());
+    let smasks := mut (vec.empty_in desk ());
+    let aber   := mut (vec.empty_in desk ());
+    let (split_on, mark) := split_of t pcode pmasks scode smasks aber;
+    let adist := match vec.len aber with
+      | n when 1 < n -> n - 1
+      | _            -> 0;
     compiled (
-      later   := later,
-      lead    := lead,
-      machine := states.machine_in desk c,
-      masks   := vec.empty_in desk ()
+      later    := later,
+      lead     := lead,
+      prefix   := rows,
+      split_on := split_on,
+      pcode    := pcode,
+      pmasks   := pmasks,
+      scode    := scode,
+      smasks   := smasks,
+      mark     := mark,
+      anchor   := aber,
+      adist    := adist,
+      machine  := states.machine_in desk c,
+      masks    := vec.empty_in desk ()
     )
   )
 
@@ -121,8 +624,8 @@ let run :
       let plain := match (str.len form < 65) ∧ (fixed ∨ (text.equal form escaped)) with
         | true  -> some form
         | false -> none;
-      match with (attempt tree.problem) (compile source) with
-        | err why -> error (tree.message why)
+      match with (attempt problem) (compile source) with
+        | err why -> error (message why)
         | ok made -> (
           let re     := mut made;
           let search := match plain with
@@ -590,7 +1093,12 @@ let matches :
               ) (simd.splat 32 last) (simd.splat 32 (u8 10)) (
                 simd.splat 32 (u8 127)
               ) re prefix n at data out
-            | none    -> matches_slow count search re prefix n at data out
+            | none    ->
+              matches_exact16 count needle key dist first last (
+                simd.splat 16 first
+              ) (simd.splat 16 last) (simd.splat 16 (u8 10)) (
+                simd.splat 16 (u8 127)
+              ) re prefix n at data out
         )
         | false -> matches_slow count search re prefix n at data out
     )
@@ -613,7 +1121,52 @@ let matches :
             simd.splat 16 (u8 127)
           ) re prefix n at data out
     )
-    | _ -> matches_slow count search re prefix n at data out
+    | _ -> match cpu.find avx2 with
+      | some pf -> matches_lines32 pf count search re prefix n at data out
+      | none    -> matches_lines16 count search re prefix n at data out
+
+let lines_loop32 :
+  has avx2 -> bool -> matcher -> mut compiled -> ref string -> u64 -> u32 -> bytes ->
+    mut builder.builder -> simd u8 32 -> simd u8 32 ->
+    result u64 io_error / alloc, fail oom, io, state, diverge :=
+  | pf count search re prefix n at data out vlf v127 when at < slice.len data -> (
+    let start := line_start32 pf data at 0   vlf;
+    let end   := line_end32   pf data at vlf v127;
+    match step count search re prefix n (part start end data) out with
+      | err cause -> err cause
+      | ok next   ->
+        lines_loop32 pf count search re prefix next (end + 1) data out vlf v127
+  )
+  | _ _ _ _ _ n _ _ _ _ _ -> ok n
+
+let matches_lines32 :
+  has avx2 -> bool -> matcher -> mut compiled -> ref string -> u64 -> u32 -> bytes ->
+    mut builder.builder -> result u64 io_error / alloc, fail oom, io, state, diverge :=
+  | pf count search re prefix n at data out ->
+    lines_loop32 pf count search re prefix n at data out (simd.splat 32 (u8 10)) (
+      simd.splat 32 (u8 127)
+    )
+
+let lines_loop16 :
+  bool -> matcher -> mut compiled -> ref string -> u64 -> u32 -> bytes ->
+    mut builder.builder -> simd u8 16 -> simd u8 16 ->
+    result u64 io_error / alloc, fail oom, io, state, diverge :=
+  | count search re prefix n at data out vlf v127 when at < slice.len data -> (
+    let start := line_start16 data at 0   vlf;
+    let end   := line_end16   data at vlf v127;
+    match step count search re prefix n (part start end data) out with
+      | err cause -> err cause
+      | ok next -> lines_loop16 count search re prefix next (end + 1) data out vlf v127
+  )
+  | _ _ _ _ n _ _ _ _ _ -> ok n
+
+let matches_lines16 :
+  bool -> matcher -> mut compiled -> ref string -> u64 -> u32 -> bytes ->
+    mut builder.builder -> result u64 io_error / alloc, fail oom, io, state, diverge :=
+  | count search re prefix n at data out ->
+    lines_loop16 count search re prefix n at data out (simd.splat 16 (u8 10)) (
+      simd.splat 16 (u8 127)
+    )
 
 let matches_slow :
   bool -> matcher -> mut compiled -> ref string -> u64 -> u32 -> bytes ->
@@ -671,6 +1224,166 @@ let candidate : bytes -> u32 -> bytes -> u32 / diverge :=
   )
   | _ at _ -> at
 
+let prefix_matches : bytes -> u32 -> u32 -> u32 -> slice u64 -> bool / diverge :=
+  | data at k count rows when k < count ∧ at < slice.len data -> (
+    let byte := u32 data[at];
+    let slot := (k << 2) + (byte >> 6);
+    match slot < slice.len rows with
+      | false -> false
+      | true  -> (
+        let word := rows[slot];
+        match (word >> (byte & 63)) & 1 with
+          | 0 -> false
+          | _ -> prefix_matches data (at + 1) (k + 1) count rows
+      )
+  )
+  | _ _ k count _ -> decide_bool (k = count)
+
+let prefix_hit :
+  bytes -> u32 -> u32 -> slice u64 -> option u8 -> mut states.machine ->
+    bool / alloc, fail oom, state, diverge :=
+  | data at count rows lead machine -> (
+    let start := match lead with
+      | some mark -> next_byte data at mark
+      | none      -> at;
+    match start < slice.len data with
+      | false -> false
+      | true  -> match prefix_matches data start 0 count rows with
+        | false -> prefix_hit data (start + 1) count rows lead machine
+        | true  -> match states.end_from false start data machine with
+          | (0xffffffff, _) -> prefix_hit data (start + 1) count rows lead machine
+          | _               -> true
+  )
+
+let code_at : slice u32 -> u32 -> u32 :=
+  | code i -> match i < slice.len code with
+    | true  -> code[i]
+    | false -> 0xffffffff
+
+let mask_at : slice u64 -> u32 -> u64 :=
+  | masks i -> match i < slice.len masks with
+    | true  -> masks[i]
+    | false -> u64 0
+
+let exec_code : bytes -> u32 -> u32 -> slice u32 -> slice u64 -> u32 / diverge :=
+  | data at pc code masks -> (
+    let op := code_at code (pc * 4);
+    match op with
+      | 0 -> (
+        match at < slice.len data with
+          | false -> 0xffffffff
+          | true  -> (
+            let which := code_at code (pc * 4 + 1);
+            let byte  := u32 data[at];
+            let word  := mask_at masks (which * 2 + (byte >> 6));
+            match (word >> (byte & 63)) & 1 with
+              | 0 -> 0xffffffff
+              | _ -> exec_code data (at + 1) (pc + 1) code masks
+          )
+      )
+      | 1 -> (
+        let first := code_at code (pc * 4 + 1);
+        let other := code_at code (pc * 4 + 2);
+        let after := code_at code (pc * 4 + 3);
+        match exec_code data at first code masks with
+          | 0xffffffff -> (
+            match exec_code data at other code masks with
+              | 0xffffffff -> 0xffffffff
+              | end        -> exec_code data end after code masks
+          )
+          | end -> exec_code data end after code masks
+      )
+      | 2 -> at
+      | _ -> 0xffffffff
+  )
+
+let split_tail :
+  bytes -> u32 -> option u8 -> slice u32 -> slice u64 -> bool / diverge :=
+  | data at mark code masks -> (
+    let start := match mark with
+      | some byte -> next_byte data at byte
+      | none      -> at;
+    match start < slice.len data with
+      | false -> false
+      | true  -> match exec_code data start 0 code masks with
+        | 0xffffffff -> split_tail data (start + 1) mark code masks
+        | _          -> true
+  )
+
+let split_scan :
+  bytes -> u32 -> option u8 -> option u8 -> slice u32 -> slice u64 -> slice u32 ->
+    slice u64 -> bool / diverge :=
+  | data at lead mark pcode pmasks scode smasks -> (
+    let start := match lead with
+      | some byte -> next_byte data at byte
+      | none      -> at;
+    match start < slice.len data with
+      | false -> false
+      | true  -> match exec_code data start 0 pcode pmasks with
+        | 0xffffffff -> split_scan data (start + 1) lead mark pcode pmasks scode smasks
+        | end -> (
+          match split_tail data end mark scode smasks with
+            | true  -> true
+            | false -> split_scan data (start + 1) lead mark pcode pmasks scode smasks
+        )
+  )
+
+let split_anchor32 :
+  has avx2 -> bytes -> u32 -> u8 -> u8 -> u32 -> option u8 -> slice u32 -> slice u64 ->
+    slice u32 -> slice u64 -> bool / alloc, fail oom, state, diverge :=
+  | pf data at first last dist mark pcode pmasks scode smasks
+    when at < slice.len data ∧ dist < slice.len data - at -> (
+      let found := pair_eq32 pf data[
+        at..slice.len data
+      ] data[at + dist..slice.len data] at first last (
+        simd.splat 32 first
+      ) (simd.splat 32 last) (simd.splat 32 (u8 127));
+      match found < slice.len data with
+        | false -> false
+        | true  -> (
+          match exec_code data found 0 pcode pmasks with
+            | 0xffffffff ->
+              split_anchor32 pf data (
+                found + 1
+              ) first last dist mark pcode pmasks scode smasks
+            | end -> match split_tail data end mark scode smasks with
+              | true  -> true
+              | false ->
+                split_anchor32 pf data (
+                  found + 1
+                ) first last dist mark pcode pmasks scode smasks
+        )
+    )
+  | _ _ _ _ _ _ _ _ _ _ _ -> false
+
+let split_anchor16 :
+  bytes -> u32 -> u8 -> u8 -> u32 -> option u8 -> slice u32 -> slice u64 -> slice u32 ->
+    slice u64 -> bool / alloc, fail oom, state, diverge :=
+  | data at first last dist mark pcode pmasks scode smasks
+    when at < slice.len data ∧ dist < slice.len data - at -> (
+      let found := pair_eq16 data[
+        at..slice.len data
+      ] data[at + dist..slice.len data] at first last (
+        simd.splat 16 first
+      ) (simd.splat 16 last) (simd.splat 16 (u8 127));
+      match found < slice.len data with
+        | false -> false
+        | true  -> (
+          match exec_code data found 0 pcode pmasks with
+            | 0xffffffff ->
+              split_anchor16 data (
+                found + 1
+              ) first last dist mark pcode pmasks scode smasks
+            | end -> match split_tail data end mark scode smasks with
+              | true  -> true
+              | false ->
+                split_anchor16 data (
+                  found + 1
+                ) first last dist mark pcode pmasks scode smasks
+        )
+    )
+  | _ _ _ _ _ _ _ _ _ _ -> false
+
 let step :
   bool -> matcher -> mut compiled -> ref string -> u64 -> bytes ->
     mut builder.builder -> result u64 io_error / alloc, fail oom, io, state, diverge :=
@@ -679,7 +1392,41 @@ let step :
     | ok line   -> (
       let hit := match search with
         | exact needle -> text.has needle line
-        | _            -> occurs line re;
+        | _ -> (
+          let lead := re.lead;
+          let mark := re.mark;
+          match re.split_on with
+            | true  -> (
+              let anchor := vec.view re.anchor;
+              let data   := str.bytes line;
+              match slice.len anchor with
+                | n when 1 < n -> (
+                  let first := anchor[0];
+                  let last  := anchor[n - 1];
+                  match cpu.find avx2 with
+                    | some pf ->
+                      split_anchor32 pf data 0 first last re.adist mark (
+                        vec.view re.pcode
+                      ) (vec.view re.pmasks) (vec.view re.scode) (vec.view re.smasks)
+                    | none    ->
+                      split_anchor16 data 0 first last re.adist mark (
+                        vec.view re.pcode
+                      ) (vec.view re.pmasks) (vec.view re.scode) (vec.view re.smasks)
+                )
+                | _ ->
+                  split_scan data 0 lead mark (vec.view re.pcode) (
+                    vec.view re.pmasks
+                  ) (vec.view re.scode) (vec.view re.smasks)
+            )
+            | false -> (
+              match vec.len re.prefix with
+                | 0 -> occurs line re
+                | _ ->
+                  prefix_hit (str.bytes line) 0 (
+                    vec.len re.prefix >> 2
+                  ) (vec.view re.prefix) lead re.machine
+            )
+        );
       match hit with
         | false           -> ok n
         | true when count -> ok (n + 1)
@@ -807,44 +1554,88 @@ let next_byte : bytes -> u32 -> u8 -> u32 / diverge :=
 
 let scan_byte32 :
   has avx2 -> bytes -> u32 -> u8 -> simd u8 32 -> simd u8 32 -> u32 / diverge :=
-  | pf data i mark vmark v127 when 64 ≤ slice.len data -> (
+  | pf data i mark vmark v127 when 256 ≤ slice.len data -> (
+    let c0  := simd.load data[0..32];
+    let m0  := simd.or (simd.eq c0 vmark) (simd.lt v127 c0);
+    let c1  := simd.load data[32..64];
+    let m1  := simd.or (simd.eq c1 vmark) (simd.lt v127 c1);
+    let c2  := simd.load data[64..96];
+    let m2  := simd.or (simd.eq c2 vmark) (simd.lt v127 c2);
+    let c3  := simd.load data[96..128];
+    let m3  := simd.or (simd.eq c3 vmark) (simd.lt v127 c3);
+    let c4  := simd.load data[128..160];
+    let m4  := simd.or (simd.eq c4 vmark) (simd.lt v127 c4);
+    let c5  := simd.load data[160..192];
+    let m5  := simd.or (simd.eq c5 vmark) (simd.lt v127 c5);
+    let c6  := simd.load data[192..224];
+    let m6  := simd.or (simd.eq c6 vmark) (simd.lt v127 c6);
+    let c7  := simd.load data[224..256];
+    let m7  := simd.or (simd.eq c7 vmark) (simd.lt v127 c7);
+    let any := simd.or (simd.or (simd.or m0 m1) (simd.or m2 m3)) (
+      simd.or (simd.or m4 m5) (simd.or m6 m7)
+    );
+    match simd.any any with
+      | false -> scan_byte32 pf data[256..slice.len data] (i + 256) mark vmark v127
+      | true  -> i + locate data 0 (u64 mark * 0x0101010101010101) (bias mark)
+  )
+  | pf data i mark vmark v127 when 64 ≤ slice.len data  -> (
     let c0 := simd.load data[0..32];
     let c1 := simd.load data[32..64];
     let m0 := simd.or (simd.eq c0 vmark) (simd.lt v127 c0);
     let m1 := simd.or (simd.eq c1 vmark) (simd.lt v127 c1);
     match simd.any (simd.or m0 m1) with
       | false -> scan_byte32 pf data[64..slice.len data] (i + 64) mark vmark v127
-      | true  -> match simd.any m0 with
-        | true  -> i + short data 0 mark
-        | false -> i + 32 + short data[32..slice.len data] 0 mark
+      | true  -> i + locate data 0 (u64 mark * 0x0101010101010101) (bias mark)
   )
-  | pf data i mark vmark v127 when 32 ≤ slice.len data -> (
+  | pf data i mark vmark v127 when 32 ≤ slice.len data  -> (
     let c0 := simd.load data[0..32];
     match simd.any (simd.or (simd.eq c0 vmark) (simd.lt v127 c0)) with
       | false -> scan_byte32 pf data[32..slice.len data] (i + 32) mark vmark v127
-      | true  -> i + short data 0 mark
+      | true  -> i + locate data 0 (u64 mark * 0x0101010101010101) (bias mark)
   )
-  | _ data i mark _ _ -> i + short data 0 mark
+  | _ data i mark _ _ -> i + locate data 0 (u64 mark * 0x0101010101010101) (bias mark)
 
 let scan_byte16 : bytes -> u32 -> u8 -> simd u8 16 -> simd u8 16 -> u32 / diverge :=
-  | data i mark vmark v127 when 32 ≤ slice.len data -> (
+  | data i mark vmark v127 when 128 ≤ slice.len data -> (
+    let c0  := simd.load data[0..16];
+    let m0  := simd.or (simd.eq c0 vmark) (simd.lt v127 c0);
+    let c1  := simd.load data[16..32];
+    let m1  := simd.or (simd.eq c1 vmark) (simd.lt v127 c1);
+    let c2  := simd.load data[32..48];
+    let m2  := simd.or (simd.eq c2 vmark) (simd.lt v127 c2);
+    let c3  := simd.load data[48..64];
+    let m3  := simd.or (simd.eq c3 vmark) (simd.lt v127 c3);
+    let c4  := simd.load data[64..80];
+    let m4  := simd.or (simd.eq c4 vmark) (simd.lt v127 c4);
+    let c5  := simd.load data[80..96];
+    let m5  := simd.or (simd.eq c5 vmark) (simd.lt v127 c5);
+    let c6  := simd.load data[96..112];
+    let m6  := simd.or (simd.eq c6 vmark) (simd.lt v127 c6);
+    let c7  := simd.load data[112..128];
+    let m7  := simd.or (simd.eq c7 vmark) (simd.lt v127 c7);
+    let any := simd.or (simd.or (simd.or m0 m1) (simd.or m2 m3)) (
+      simd.or (simd.or m4 m5) (simd.or m6 m7)
+    );
+    match simd.any any with
+      | false -> scan_byte16 data[128..slice.len data] (i + 128) mark vmark v127
+      | true  -> i + locate data 0 (u64 mark * 0x0101010101010101) (bias mark)
+  )
+  | data i mark vmark v127 when 32 ≤ slice.len data  -> (
     let c0 := simd.load data[0..16];
     let c1 := simd.load data[16..32];
     let m0 := simd.or (simd.eq c0 vmark) (simd.lt v127 c0);
     let m1 := simd.or (simd.eq c1 vmark) (simd.lt v127 c1);
     match simd.any (simd.or m0 m1) with
       | false -> scan_byte16 data[32..slice.len data] (i + 32) mark vmark v127
-      | true  -> match simd.any m0 with
-        | true  -> i + short data 0 mark
-        | false -> i + 16 + short data[16..slice.len data] 0 mark
+      | true  -> i + locate data 0 (u64 mark * 0x0101010101010101) (bias mark)
   )
-  | data i mark vmark v127 when 16 ≤ slice.len data -> (
+  | data i mark vmark v127 when 16 ≤ slice.len data  -> (
     let c0 := simd.load data[0..16];
     match simd.any (simd.or (simd.eq c0 vmark) (simd.lt v127 c0)) with
       | false -> scan_byte16 data[16..slice.len data] (i + 16) mark vmark v127
-      | true  -> i + short data 0 mark
+      | true  -> i + locate data 0 (u64 mark * 0x0101010101010101) (bias mark)
   )
-  | data i mark _ _ -> i + short data 0 mark
+  | data i mark _ _ -> i + locate data 0 (u64 mark * 0x0101010101010101) (bias mark)
 
 let short : bytes -> u32 -> u8 -> u32 :=
   | data i mark when i < slice.len data -> (
@@ -854,15 +1645,6 @@ let short : bytes -> u32 -> u8 -> u32 :=
       | _               -> short data (i + 1) mark
   )
   | data _ _ -> slice.len data
-
-let short_pair_eq : bytes -> bytes -> u32 -> u8 -> u8 -> u32 :=
-  | data later i first second when i < slice.len data ∧ i < slice.len later -> (
-    match data[i] with
-      | c when 127 < c -> i
-      | c when (c = first) ∧ (later[i] = second) -> i
-      | _ -> short_pair_eq data later (i + 1) first second
-  )
-  | data _ i first _ -> short data i first
 
 let short_pair_two : bytes -> bytes -> u32 -> u8 -> u8 -> u8 -> u32 :=
   | data later i first a b when i < slice.len data ∧ i < slice.len later -> (
@@ -886,6 +1668,105 @@ let pair_in_block : u8 -> u8 -> u8 -> bytes -> bytes -> u32 / diverge :=
 let pair_eq32 :
   has avx2 -> bytes -> bytes -> u32 -> u8 -> u8 -> simd u8 32 -> simd u8 32 ->
     simd u8 32 -> u32 / diverge :=
+  | pf data later i first second v0 v1 v127
+    when 256 ≤ slice.len data ∧ 256 ≤ slice.len later -> (
+      let a0  := simd.load data[0..32];
+      let b0  := simd.load later[0..32];
+      let m0  := simd.or (simd.and (simd.eq a0 v0) (simd.eq b0 v1)) (simd.lt v127 a0);
+      let a1  := simd.load data[32..64];
+      let b1  := simd.load later[32..64];
+      let m1  := simd.or (simd.and (simd.eq a1 v0) (simd.eq b1 v1)) (simd.lt v127 a1);
+      let a2  := simd.load data[64..96];
+      let b2  := simd.load later[64..96];
+      let m2  := simd.or (simd.and (simd.eq a2 v0) (simd.eq b2 v1)) (simd.lt v127 a2);
+      let a3  := simd.load data[96..128];
+      let b3  := simd.load later[96..128];
+      let m3  := simd.or (simd.and (simd.eq a3 v0) (simd.eq b3 v1)) (simd.lt v127 a3);
+      let a4  := simd.load data[128..160];
+      let b4  := simd.load later[128..160];
+      let m4  := simd.or (simd.and (simd.eq a4 v0) (simd.eq b4 v1)) (simd.lt v127 a4);
+      let a5  := simd.load data[160..192];
+      let b5  := simd.load later[160..192];
+      let m5  := simd.or (simd.and (simd.eq a5 v0) (simd.eq b5 v1)) (simd.lt v127 a5);
+      let a6  := simd.load data[192..224];
+      let b6  := simd.load later[192..224];
+      let m6  := simd.or (simd.and (simd.eq a6 v0) (simd.eq b6 v1)) (simd.lt v127 a6);
+      let a7  := simd.load data[224..256];
+      let b7  := simd.load later[224..256];
+      let m7  := simd.or (simd.and (simd.eq a7 v0) (simd.eq b7 v1)) (simd.lt v127 a7);
+      let any := simd.or (simd.or (simd.or m0 m1) (simd.or m2 m3)) (
+        simd.or (simd.or m4 m5) (simd.or m6 m7)
+      );
+      match simd.any any with
+        | false ->
+          pair_eq32 pf data[256..slice.len data] later[256..slice.len later] (
+            i + 256
+          ) first second v0 v1 v127
+        | true  -> (
+          match simd.any (simd.or (simd.or m0 m1) (simd.or m2 m3)) with
+            | true  -> (
+              match simd.any (simd.or m0 m1) with
+                | true  -> (
+                  match simd.any m0 with
+                    | true  -> i + pair_in_block first second second data later
+                    | false ->
+                      i
+                        + 32
+                        + pair_in_block first second second data[
+                          32..slice.len data
+                        ] later[32..slice.len later]
+                )
+                | false -> (
+                  match simd.any m2 with
+                    | true  ->
+                      i
+                        + 64
+                        + pair_in_block first second second data[
+                          64..slice.len data
+                        ] later[64..slice.len later]
+                    | false ->
+                      i
+                        + 96
+                        + pair_in_block first second second data[
+                          96..slice.len data
+                        ] later[96..slice.len later]
+                )
+            )
+            | false -> (
+              match simd.any (simd.or m4 m5) with
+                | true  -> (
+                  match simd.any m4 with
+                    | true  ->
+                      i
+                        + 128
+                        + pair_in_block first second second data[
+                          128..slice.len data
+                        ] later[128..slice.len later]
+                    | false ->
+                      i
+                        + 160
+                        + pair_in_block first second second data[
+                          160..slice.len data
+                        ] later[160..slice.len later]
+                )
+                | false -> (
+                  match simd.any m6 with
+                    | true  ->
+                      i
+                        + 192
+                        + pair_in_block first second second data[
+                          192..slice.len data
+                        ] later[192..slice.len later]
+                    | false ->
+                      i
+                        + 224
+                        + pair_in_block first second second data[
+                          224..slice.len data
+                        ] later[224..slice.len later]
+                )
+            )
+        )
+    )
   | pf data later i first second v0 v1 v127
     when 64 ≤ slice.len data ∧ 64 ≤ slice.len later -> (
       let a0 := simd.load data[0..32];
@@ -923,9 +1804,117 @@ let pair_eq32 :
   | _ data later i first second _ _ _ ->
     i + pair_in_block first second second data later
 
+let short_pair_eq : bytes -> bytes -> u32 -> u8 -> u8 -> u32 :=
+  | data later i first second when i < slice.len data ∧ i < slice.len later -> (
+    match data[i] with
+      | c when 127 < c -> i
+      | c when (c = first) ∧ (later[i] = second) -> i
+      | _ -> short_pair_eq data later (i + 1) first second
+  )
+  | data _ i first _ -> short data i first
+
 let pair_eq16 :
   bytes -> bytes -> u32 -> u8 -> u8 -> simd u8 16 -> simd u8 16 -> simd u8 16 ->
     u32 / diverge :=
+  | data later i first second v0 v1 v127
+    when 128 ≤ slice.len data ∧ 128 ≤ slice.len later -> (
+      let a0  := simd.load data[0..16];
+      let b0  := simd.load later[0..16];
+      let m0  := simd.or (simd.and (simd.eq a0 v0) (simd.eq b0 v1)) (simd.lt v127 a0);
+      let a1  := simd.load data[16..32];
+      let b1  := simd.load later[16..32];
+      let m1  := simd.or (simd.and (simd.eq a1 v0) (simd.eq b1 v1)) (simd.lt v127 a1);
+      let a2  := simd.load data[32..48];
+      let b2  := simd.load later[32..48];
+      let m2  := simd.or (simd.and (simd.eq a2 v0) (simd.eq b2 v1)) (simd.lt v127 a2);
+      let a3  := simd.load data[48..64];
+      let b3  := simd.load later[48..64];
+      let m3  := simd.or (simd.and (simd.eq a3 v0) (simd.eq b3 v1)) (simd.lt v127 a3);
+      let a4  := simd.load data[64..80];
+      let b4  := simd.load later[64..80];
+      let m4  := simd.or (simd.and (simd.eq a4 v0) (simd.eq b4 v1)) (simd.lt v127 a4);
+      let a5  := simd.load data[80..96];
+      let b5  := simd.load later[80..96];
+      let m5  := simd.or (simd.and (simd.eq a5 v0) (simd.eq b5 v1)) (simd.lt v127 a5);
+      let a6  := simd.load data[96..112];
+      let b6  := simd.load later[96..112];
+      let m6  := simd.or (simd.and (simd.eq a6 v0) (simd.eq b6 v1)) (simd.lt v127 a6);
+      let a7  := simd.load data[112..128];
+      let b7  := simd.load later[112..128];
+      let m7  := simd.or (simd.and (simd.eq a7 v0) (simd.eq b7 v1)) (simd.lt v127 a7);
+      let any := simd.or (simd.or (simd.or m0 m1) (simd.or m2 m3)) (
+        simd.or (simd.or m4 m5) (simd.or m6 m7)
+      );
+      match simd.any any with
+        | false ->
+          pair_eq16 data[128..slice.len data] later[128..slice.len later] (
+            i + 128
+          ) first second v0 v1 v127
+        | true  -> (
+          match simd.any (simd.or (simd.or m0 m1) (simd.or m2 m3)) with
+            | true  -> (
+              match simd.any (simd.or m0 m1) with
+                | true  -> (
+                  match simd.any m0 with
+                    | true  -> i + short_pair_eq data later 0 first second
+                    | false ->
+                      i
+                        + 16
+                        + short_pair_eq data[
+                          16..slice.len data
+                        ] later[16..slice.len later] 0 first second
+                )
+                | false -> (
+                  match simd.any m2 with
+                    | true  ->
+                      i
+                        + 32
+                        + short_pair_eq data[
+                          32..slice.len data
+                        ] later[32..slice.len later] 0 first second
+                    | false ->
+                      i
+                        + 48
+                        + short_pair_eq data[
+                          48..slice.len data
+                        ] later[48..slice.len later] 0 first second
+                )
+            )
+            | false -> (
+              match simd.any (simd.or m4 m5) with
+                | true  -> (
+                  match simd.any m4 with
+                    | true  ->
+                      i
+                        + 64
+                        + short_pair_eq data[
+                          64..slice.len data
+                        ] later[64..slice.len later] 0 first second
+                    | false ->
+                      i
+                        + 80
+                        + short_pair_eq data[
+                          80..slice.len data
+                        ] later[80..slice.len later] 0 first second
+                )
+                | false -> (
+                  match simd.any m6 with
+                    | true  ->
+                      i
+                        + 96
+                        + short_pair_eq data[
+                          96..slice.len data
+                        ] later[96..slice.len later] 0 first second
+                    | false ->
+                      i
+                        + 112
+                        + short_pair_eq data[
+                          112..slice.len data
+                        ] later[112..slice.len later] 0 first second
+                )
+            )
+        )
+    )
   | data later i first second v0 v1 v127
     when 32 ≤ slice.len data ∧ 32 ≤ slice.len later -> (
       let a0 := simd.load data[0..16];
@@ -965,6 +1954,62 @@ let pair_eq16 :
 let pair_two32 :
   has avx2 -> bytes -> bytes -> u32 -> u8 -> u8 -> u8 -> simd u8 32 -> simd u8 32 ->
     simd u8 32 -> simd u8 32 -> u32 / diverge :=
+  | pf data later i first sa sb v0 va vb v127
+    when 128 ≤ slice.len data ∧ 128 ≤ slice.len later -> (
+      let a0 := simd.load data[0..32];
+      let b0 := simd.load later[0..32];
+      let m0 := simd.or (
+        simd.and (simd.eq a0 v0) (simd.or (simd.eq b0 va) (simd.eq b0 vb))
+      ) (simd.lt v127 a0);
+      let a1 := simd.load data[32..64];
+      let b1 := simd.load later[32..64];
+      let m1 := simd.or (
+        simd.and (simd.eq a1 v0) (simd.or (simd.eq b1 va) (simd.eq b1 vb))
+      ) (simd.lt v127 a1);
+      let a2 := simd.load data[64..96];
+      let b2 := simd.load later[64..96];
+      let m2 := simd.or (
+        simd.and (simd.eq a2 v0) (simd.or (simd.eq b2 va) (simd.eq b2 vb))
+      ) (simd.lt v127 a2);
+      let a3 := simd.load data[96..128];
+      let b3 := simd.load later[96..128];
+      let m3 := simd.or (
+        simd.and (simd.eq a3 v0) (simd.or (simd.eq b3 va) (simd.eq b3 vb))
+      ) (simd.lt v127 a3);
+      match simd.any (simd.or (simd.or m0 m1) (simd.or m2 m3)) with
+        | false ->
+          pair_two32 pf data[128..slice.len data] later[128..slice.len later] (
+            i + 128
+          ) first sa sb v0 va vb v127
+        | true  -> (
+          match simd.any (simd.or m0 m1) with
+            | true  -> (
+              match simd.any m0 with
+                | true  -> i + pair_in_block first sa sb data later
+                | false ->
+                  i
+                    + 32
+                    + pair_in_block first sa sb data[
+                      32..slice.len data
+                    ] later[32..slice.len later]
+            )
+            | false -> (
+              match simd.any m2 with
+                | true  ->
+                  i
+                    + 64
+                    + pair_in_block first sa sb data[
+                      64..slice.len data
+                    ] later[64..slice.len later]
+                | false ->
+                  i
+                    + 96
+                    + pair_in_block first sa sb data[
+                      96..slice.len data
+                    ] later[96..slice.len later]
+            )
+        )
+    )
   | pf data later i first sa sb v0 va vb v127
     when 64 ≤ slice.len data ∧ 64 ≤ slice.len later -> (
       let a0 := simd.load data[0..32];

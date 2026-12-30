@@ -199,11 +199,13 @@ let count_block16 :
 
 let word_count32 : has avx2 -> bool -> bytes -> (u32, bool) / diverge :=
   | p inside data when 0 < slice.len data -> (
-    let inside0 := ¬is_ws_byte data[0];
-    let add0 : u32 := match (inside, inside0) with
-      | (false, true) -> 1
-      | _             -> 0;
-    words_loop32 p add0 data
+    let sp   := simd.splat 32 (u8 32);
+    let nine := simd.splat 32 (u8 9);
+    let five := simd.splat 32 (u8 5);
+    let carry : u64 := match inside with
+      | true  -> 1
+      | false -> 0;
+    words_loop32 p sp nine five 0 carry data
   )
   | _ inside _ -> (0, inside)
 
@@ -484,36 +486,32 @@ let is_ws_byte : u8 -> bool :=
   | _                -> false
 
 let words_chunk32 :
-  has avx2 -> u32 -> simd u8 32 -> simd u8 32 -> bytes -> (u32, bytes) :=
-  | _ 0 a0 a1 data -> (sum32 a0 + sum32 a1, data)
-  | p steps a0 a1 data when 65 ≤ slice.len data -> (
-    let sp   := simd.splat 32 (u8 32);
-    let nine := simd.splat 32 (u8 9);
-    let five := simd.splat 32 (u8 5);
-    let one  := simd.splat 32 (u8 1);
-    let zero := simd.splat 32 (u8 0);
-    let p0   := simd.load data[0..32];
-    let v0   := simd.load data[1..33];
-    let mp0  := simd.or (simd.eq p0 sp) (simd.lt_u (p0 - nine) five);
-    let mv0  := simd.or (simd.eq v0 sp) (simd.lt_u (v0 - nine) five);
-    let c0   := select_lanes mv0 zero (select_lanes mp0 one zero);
-    let p1   := simd.load data[32..64];
-    let v1   := simd.load data[33..65];
-    let mp1  := simd.or (simd.eq p1 sp) (simd.lt_u (p1 - nine) five);
-    let mv1  := simd.or (simd.eq v1 sp) (simd.lt_u (v1 - nine) five);
-    let c1   := select_lanes mv1 zero (select_lanes mp1 one zero);
-    words_chunk32 p (steps - 1) (a0 + c0) (a1 + c1) data[64..slice.len data]
+  has avx2 -> u32 -> simd u8 32 -> simd u8 32 -> simd u8 32 -> u32 -> u64 -> bytes ->
+    (u32, u64, bytes) :=
+  | _ 0 sp nine five count carry data -> (count, carry, data)
+  | p steps sp nine five count carry data when 64 ≤ slice.len data -> (
+    let v0 := simd.load data[0..32];
+    let v1 := simd.load data[32..64];
+    let m0 := simd.or (simd.eq v0 sp) (simd.lt_u (v0 - nine) five);
+    let m1 := simd.or (simd.eq v1 sp) (simd.lt_u (v1 - nine) five);
+    let white  : u64 := u64 (simd.bitmask m0) | (u64 (simd.bitmask m1) << 32);
+    let nonws  : u64 := ~white;
+    let starts : u64 := nonws & ~((nonws << 1) | carry);
+    let next   : u64 := (nonws >> 63) & 1;
+    words_chunk32 p (steps - 1) sp nine five (
+      count + u64.count_ones starts
+    ) (next) data[64..slice.len data]
   )
-  | _ _ a0 a1 data -> (sum32 a0 + sum32 a1, data)
+  | _ _ _ _ _ count carry data -> (count, carry, data)
 
-let words_loop32 : has avx2 -> u32 -> bytes -> (u32, bool) / diverge :=
-  | p n data when 65 ≤ slice.len data -> (
-    let z := simd.splat 32 (u8 0);
-    let (add, rest) := words_chunk32 p 255 z z data;
-    words_loop32 p (n + add) rest
+let words_loop32 :
+  has avx2 -> simd u8 32 -> simd u8 32 -> simd u8 32 -> u32 -> u64 -> bytes ->
+    (u32, bool) / diverge :=
+  | p sp nine five n carry data when 64 ≤ slice.len data -> (
+    let (add, next_carry, rest) := words_chunk32 p 255 sp nine five 0 carry data;
+    words_loop32 p sp nine five (n + add) next_carry rest
   )
-  | _ n data when 0 < slice.len data  -> tail_words 1 n (¬is_ws_byte data[0]) data
-  | _ n _ -> (n, false)
+  | _ _ _ _ n carry data -> tail_words 0 n (decide_bool (carry = 1)) data
 
 let tail_words : u32 -> u32 -> bool -> bytes -> (u32, bool) :=
   | i n inside data when i < slice.len data -> (
