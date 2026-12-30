@@ -130,6 +130,14 @@ let ascii_tail : bytes -> u32 -> bool :=
   | _ _ -> true
 
 let ascii16 : bytes -> simd u8 16 -> bool / diverge :=
+  | b hi when 64 ≤ slice.len b -> (
+    let m0 := simd.max (simd.load b[0..16])  (simd.load b[16..32]);
+    let m1 := simd.max (simd.load b[32..48]) (simd.load b[48..64]);
+    let m  := simd.max m0 m1;
+    match simd.all (simd.lt_u m hi) with
+      | true  -> ascii16 b[64..slice.len b] hi
+      | false -> false
+  )
   | b hi when 32 ≤ slice.len b -> (
     let m := simd.max (simd.load b[0..16]) (simd.load b[16..32]);
     match simd.all (simd.lt_u m hi) with
@@ -144,13 +152,21 @@ let ascii16 : bytes -> simd u8 16 -> bool / diverge :=
   | b _ -> ascii_tail b 0
 
 let ascii32 : has avx2 -> bytes -> simd u8 32 -> bool / diverge :=
-  | pf b hi when 64 ≤ slice.len b -> (
+  | pf b hi when 128 ≤ slice.len b -> (
+    let m0 := simd.max (simd.load b[0..32])  (simd.load b[32..64]);
+    let m1 := simd.max (simd.load b[64..96]) (simd.load b[96..128]);
+    let m  := simd.max m0 m1;
+    match simd.all (simd.lt_u m hi) with
+      | true  -> ascii32 pf b[128..slice.len b] hi
+      | false -> false
+  )
+  | pf b hi when 64 ≤ slice.len b  -> (
     let m := simd.max (simd.load b[0..32]) (simd.load b[32..64]);
     match simd.all (simd.lt_u m hi) with
       | true  -> ascii32 pf b[64..slice.len b] hi
       | false -> false
   )
-  | pf b hi when 32 ≤ slice.len b -> (
+  | pf b hi when 32 ≤ slice.len b  -> (
     match simd.all (simd.lt_u (simd.load b[0..32]) hi) with
       | true  -> ascii16 b[32..slice.len b] (simd.splat 16 (u8 128))
       | false -> false
