@@ -1,21 +1,20 @@
 let env.core.(
-  array.(slice),
+  array.(slice, vec),
   bool.(bool, decide_bool, true, false),
   effect.(attempt, diverge, fail, state),
   failure.(oom),
   mem.(alloc, arena, mut, ref),
   num.(u8, u32),
-  option.(some),
+  option.(none, some),
   result.(ok, err, result),
   text.(bytes, str, string),
 )
 let env.std.(
   fs, fs.path,
   host.(
-    arguments, exit, failure, io_error, no_directory, print, reason, success, warn,
+    argument, exit, failure, io_error, no_directory, print, reason, success, warn,
     write_output
   ),
-  list.(list, nil, cons, any),
   num.u32, regex, regex.code, regex.flow, regex.states, regex.syntax, regex.tree, text,
   text.ascii, text.builder,
 )
@@ -23,6 +22,8 @@ let env.std.(
 let space        := arena 4000000
 
 let output_space := arena 1048576
+
+let stack_space  := arena 8388608
 
 let help := """
   Usage: lfd [OPTIONS] [PATTERN [ROOT]]
@@ -36,7 +37,10 @@ let help := """
   """
 
 let main : () -> exit / alloc, fail oom, io, fs.read, state, diverge :=
-  | () -> parse (arguments ()) false 4294967295 nil nil nil
+  | () -> (
+    let exts := mut (vec.empty_in space ());
+    parse 0 false 4294967295 false false false false exts 0 "" ""
+  )
 
 let bad : ref string -> exit / io :=
   | msg -> (
@@ -44,64 +48,91 @@ let bad : ref string -> exit / io :=
     failure 2
   )
 
+let push_str : string -> mut (vec string) -> () / alloc, fail oom, state :=
+  | item items -> match vec.push item items with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let push_u32 : u32 -> mut (vec u32) -> () / alloc, fail oom, state :=
+  | item items -> match vec.push item items with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
 let parse :
-  list string -> bool -> u32 -> list string -> list string -> list string ->
-    exit / alloc, fail oom, io, fs.read, state, diverge :=
-  | nil hidden depth kind ext args -> start hidden depth kind ext args
-  | (cons (arg, rest)) hidden depth kind ext args -> match string.view arg with
-    | v when text.equal v "-h" ∨ text.equal v "--help"   -> (
-      match print "${help}\n" with
-        | ok _  -> success
-        | err _ -> failure 1
-    )
-    | v when text.equal v "-H" ∨ text.equal v "--hidden" ->
-      parse rest true depth kind ext args
-    | "--no-hidden" -> parse rest false depth kind ext args
-    | v when text.equal v "-d" ∨ text.equal v "--max-depth" -> (
-      match rest with
-        | nil -> bad "missing depth"
-        | cons (n, more) -> match u32.parse (string.view n) with
-          | err _    -> bad "invalid depth"
-          | ok limit -> parse more hidden limit kind ext args
-    )
-    | v when text.equal v "-t" ∨ text.equal v "--type" -> (
-      match rest with
-        | nil -> bad "missing type"
-        | cons (t, more) -> match string.view t with
-          | v when text.equal v "f" ∨ text.equal v "file" ->
-            parse more hidden depth (cons ("f", kind)) ext args
-          | v when text.equal v "d" ∨ text.equal v "dir" ∨ text.equal v "directory" ->
-            parse more hidden depth (cons ("d", kind)) ext args
-          | v when text.equal v "l" ∨ text.equal v "symlink" ->
-            parse more hidden depth (cons ("l", kind)) ext args
-          | _ -> bad "expected type f, d or l"
-    )
-    | v when text.equal v "-e" ∨ text.equal v "--extension" -> (
-      match rest with
-        | nil -> bad "missing extension"
-        | cons (suffix, more) -> match string.view suffix with
-          | v when text.equal v "" ∨ text.equal v "." -> bad "empty extension"
-          | s when text.starts "." s ->
-            parse more hidden depth kind (cons (suffix, ext)) args
-          | s -> parse more hidden depth kind (cons (".${s}", ext)) args
-    )
-    | s when text.starts "-" s -> bad "unknown option ${s}"
-    | _                        -> parse rest hidden depth kind ext (cons (arg, args))
+  u32 -> bool -> u32 -> bool -> bool -> bool -> bool -> mut (vec string) -> u32 ->
+    string -> string -> exit / alloc, fail oom, io, fs.read, state, diverge :=
+  | i hidden depth has_type want_f want_d want_l exts argc pat root ->
+    match argument i with
+      | none     -> start hidden depth has_type want_f want_d want_l exts argc pat root
+      | some arg -> match string.view arg with
+        | v when text.equal v "-h" ∨ text.equal v "--help"   -> (
+          match print "${help}\n" with
+            | ok _  -> success
+            | err _ -> failure 1
+        )
+        | v when text.equal v "-H" ∨ text.equal v "--hidden" ->
+          parse (i + 1) true depth has_type want_f want_d want_l exts argc pat root
+        | "--no-hidden" ->
+          parse (i + 1) false depth has_type want_f want_d want_l exts argc pat root
+        | v when text.equal v "-d" ∨ text.equal v "--max-depth" -> (
+          match argument (i + 1) with
+            | none   -> bad "missing depth"
+            | some n -> match u32.parse (string.view n) with
+              | err _    -> bad "invalid depth"
+              | ok limit ->
+                parse (
+                  i + 2
+                ) hidden limit has_type want_f want_d want_l exts argc pat root
+        )
+        | v when text.equal v "-t" ∨ text.equal v "--type" -> (
+          match argument (i + 1) with
+            | none   -> bad "missing type"
+            | some t -> match string.view t with
+              | v when text.equal v "f" ∨ text.equal v "file" ->
+                parse (i + 2) hidden depth true true want_d want_l exts argc pat root
+              | v
+                when text.equal v "d" ∨ text.equal v "dir" ∨ text.equal v "directory" ->
+                  parse (i + 2) hidden depth true want_f true want_l exts argc pat root
+              | v when text.equal v "l" ∨ text.equal v "symlink" ->
+                parse (i + 2) hidden depth true want_f want_d true exts argc pat root
+              | _ -> bad "expected type f, d or l"
+        )
+        | v when text.equal v "-e" ∨ text.equal v "--extension" -> (
+          match argument (i + 1) with
+            | none -> bad "missing extension"
+            | some suffix -> match string.view suffix with
+              | v when text.equal v "" ∨ text.equal v "." -> bad "empty extension"
+              | s when text.starts "." s -> (
+                push_str suffix exts;
+                parse (
+                  i + 2
+                ) hidden depth has_type want_f want_d want_l exts argc pat root
+              )
+              | s -> (
+                push_str ".${s}" exts;
+                parse (
+                  i + 2
+                ) hidden depth has_type want_f want_d want_l exts argc pat root
+              )
+        )
+        | s when text.starts "-" s -> bad "unknown option ${s}"
+        | _ -> match argc with
+          | 0 ->
+            parse (i + 1) hidden depth has_type want_f want_d want_l exts 1 arg root
+          | 1 -> parse (i + 1) hidden depth has_type want_f want_d want_l exts 2 pat arg
+          | _ -> bad "expected one pattern and one root"
 
 let start :
-  bool -> u32 -> list string -> list string -> list string ->
-    exit / alloc, fail oom, io, fs.read, state, diverge :=
-  | h d t e nil               -> search h d t e ""  ""
-  | h d t e (cons (pat, nil)) -> search h d t e pat ""
-  | h d t e (cons (root, cons (pat, nil))) -> (
-    match string.view root with
-      | "" -> (
-        warn "lfd: empty root";
-        failure 1
-      )
-      | _  -> search h d t e pat root
-  )
-  | _ _ _ _ _ -> bad "expected one pattern and one root"
+  bool -> u32 -> bool -> bool -> bool -> bool -> ref (vec string) -> u32 -> string ->
+    string -> exit / alloc, fail oom, io, fs.read, state, diverge :=
+  | h d has_t wf wd wl exts 0 _   _    -> search h d has_t wf wd wl exts ""  ""
+  | h d has_t wf wd wl exts 1 pat _    -> search h d has_t wf wd wl exts pat ""
+  | h d has_t wf wd wl exts _ pat root -> match string.view root with
+    | "" -> (
+      warn "lfd: empty root";
+      failure 1
+    )
+    | _  -> search h d has_t wf wd wl exts pat root
 
 let filters := (
   hidden      : bool,
@@ -109,7 +140,6 @@ let filters := (
   directories : bool,
   links       : bool,
   others      : bool,
-  extension   : list string,
   tag         : u32,
   needle      : string
 )
@@ -210,9 +240,9 @@ let matches_name :
     | _ -> occurs name x
 
 let search :
-  bool -> u32 -> list string -> list string -> string -> string ->
+  bool -> u32 -> bool -> bool -> bool -> bool -> ref (vec string) -> string -> string ->
     exit / alloc, fail oom, io, fs.read, state, diverge :=
-  | hidden depth kind ext pat root -> (
+  | hidden depth has_type want_f want_d want_l exts pat root -> (
     let folded      := ascii.lower (string.view pat);
     let insensitive := text.equal (string.view pat) (string.view folded);
     let form        := match insensitive with
@@ -221,11 +251,10 @@ let search :
     let tag   := choose_tag (string.view pat) insensitive;
     let rules := filters (
       hidden      := hidden,
-      files       := accepts kind fs.file,
-      directories := accepts kind fs.directory,
-      links       := accepts kind fs.symlink,
-      others      := accepts kind fs.other,
-      extension   := ext,
+      files       := ¬has_type ∨ want_f,
+      directories := ¬has_type ∨ want_d,
+      links       := ¬has_type ∨ want_l,
+      others      := ¬has_type,
       tag         := tag,
       needle      := pat
     );
@@ -240,7 +269,7 @@ let search :
         let original := regex.problem (at := offset, what := issue.what);
         bad "${regex.message original}"
       )
-      | ok re -> match with (attempt io_error) (search_tree rules re root depth) with
+      | ok re     -> match search_tree rules exts re root depth with
         | ok _ -> success
         | err cause -> (
           warn "lfd: ${reason cause}";
@@ -249,29 +278,34 @@ let search :
   )
 
 let search_tree :
-  ref filters -> pattern -> string -> u32 ->
-    () / alloc, fail oom, fail io_error, io, fs.read, state, diverge :=
-  | rules re root depth -> (
-    check_root root;
-    let x      := mut re;
-    let output := mut (builder.empty_in output_space);
-    match with (attempt oom) (walk rules x (cons ((root, depth), nil)) output) with
-      | ok _ -> ()
-      | err issue -> (
-        flush output;
-        fail issue
-      )
-  )
+  ref filters -> ref (vec string) -> pattern -> string -> u32 ->
+    result () io_error / alloc, fail oom, io, fs.read, state, diverge :=
+  | rules exts re root depth -> match check_root root with
+    | err cause -> err cause
+    | ok _ -> (
+      let x      := mut re;
+      let output := mut (builder.empty_in output_space);
+      let dirs   := mut (vec.empty_in stack_space ());
+      let depths := mut (vec.empty_in stack_space ());
+      push_str root dirs;
+      push_u32 depth depths;
+      match with (attempt oom) (walk rules exts x dirs depths output) with
+        | ok res    -> res
+        | err issue -> (
+          let _ := flush output;
+          fail issue
+        )
+    )
 
 // Opening a named pipe to read its entries would wait for a writer.
-let check_root : ref string -> () / fs.read, fail io_error :=
+let check_root : ref string -> result () io_error / fs.read :=
   | root -> match string.view root with
-    | "" -> ()
+    | "" -> ok ()
     | _  -> match fs.metadata root with
-      | err cause -> fail cause
+      | err cause -> err cause
       | ok info   -> match info.kind with
-        | fs.directory -> ()
-        | _            -> fail no_directory
+        | fs.directory -> ok ()
+        | _            -> err no_directory
 
 let contents : ref string -> result fs.listing io_error / fs.read :=
   | dir -> match string.view dir with
@@ -279,88 +313,124 @@ let contents : ref string -> result fs.listing io_error / fs.read :=
     | _  -> fs.read_dir dir
 
 let walk :
-  ref filters -> mut pattern -> list (string, u32) -> mut builder.builder ->
-    () / alloc, fail oom, fail io_error, io, fs.read, state, diverge :=
-  | _ _ nil buffer -> flush buffer
-  | rules re (cons ((dir, depth), more)) buffer -> match contents dir with
-    | err cause -> (
-      flush buffer;
-      fail cause
-    )
-    | ok found  -> match depth with
-      | 0 -> walk rules re more buffer
-      | _ -> (
-        let prefix  := path.join "" (string.view dir);
-        let pending := fs.entries (
-          visit rules (string.view prefix) depth re buffer
-        ) more found;
-        walk rules re pending buffer
-      )
+  ref filters -> ref (vec string) -> mut pattern -> mut (vec string) -> mut (vec u32) ->
+    mut builder.builder ->
+    result () io_error / alloc, fail oom, io, fs.read, state, diverge :=
+  | rules exts re dirs depths buffer -> match vec.len dirs with
+    | 0 -> flush buffer
+    | n -> walk_pop (n - 1) rules exts re dirs depths buffer
 
-let flush : mut builder.builder -> () / io, state, fail io_error :=
-  | page when builder.is_empty page -> ()
-  | page -> match write_output (str.bytes (builder.view page)) with
-    | ok _      -> builder.clear page
-    | err cause -> fail cause
+let get_str : ref (vec string) -> u32 -> string :=
+  | items i when i < vec.len items -> "${items[i]}"
+  | _ _ -> ""
 
-let visit :
-  ref filters -> str -> u32 -> mut pattern -> mut builder.builder ->
-    list (string, u32) -> fs.file_type -> str ->
-    list (string, u32) / alloc, fail oom, fail io_error, io, fs.read, state, diverge :=
-  | rules _ _ _ _ acc _ name when ¬rules.hidden ∧ text.starts "." name -> acc
-  | rules prefix depth x page more hint name -> (
-    let kind := match hint with
-      | fs.other -> (
-        flush page;
-        match fs.symlink_metadata "${prefix}${name}" with
-          | ok info   -> info.kind
-          | err cause -> fail cause
+let get_u32 : ref (vec u32) -> u32 -> u32 :=
+  | items i when i < vec.len items -> items[i]
+  | _ _ -> 0
+
+let walk_pop :
+  u32 -> ref filters -> ref (vec string) -> mut pattern -> mut (vec string) ->
+    mut (vec u32) -> mut builder.builder ->
+    result () io_error / alloc, fail oom, io, fs.read, state, diverge :=
+  | top rules exts re dirs depths buffer -> (
+    let dir   := get_str dirs   top;
+    let depth := get_u32 depths top;
+    vec.truncate top dirs;
+    vec.truncate top depths;
+    match contents dir with
+      | err cause -> (
+        let _ := flush buffer;
+        err cause
       )
-      | _        -> hint;
-    let allowed := match kind with
-      | fs.file      -> rules.files
-      | fs.directory -> rules.directories
-      | fs.symlink   -> rules.links
-      | _            -> rules.others;
-    match allowed ∧ extension rules.extension name ∧ matches_name rules name x with
-      | false -> ()
-      | true  -> (
-        let start := builder.len page;
-        match with (attempt oom) (
-          builder.add prefix page;
-          builder.add name   page;
-          match kind with
-            | fs.directory -> builder.add "/\n" page
-            | _            -> builder.add "\n"  page
-        ) with
-          | err issue -> (
-            builder.truncate start page;
-            fail issue
-          )
-          | ok _ when builder.len page < 65536 -> ()
-          | ok _ -> flush page
-      );
-    match kind with
-      | fs.directory when 1 < depth -> cons (("${prefix}${name}", depth - 1), more)
-      | _                           -> more
+      | ok found  -> match depth with
+        | 0 -> walk rules exts re dirs depths buffer
+        | _ -> (
+          let prefix := path.join "" (string.view dir);
+          match fs.entries (
+            visit rules exts (string.view prefix) depth re dirs depths buffer
+          ) (ok ()) found with
+            | err cause -> err cause
+            | ok _      -> walk rules exts re dirs depths buffer
+        )
   )
 
-let accepts : ref (list string) -> fs.file_type -> bool :=
-  | nil _              -> true
-  | types fs.file      -> any (has_type "f") types
-  | types fs.symlink   -> any (has_type "l") types
-  | types fs.directory -> any (has_type "d") types
-  | _ _                -> false
+let flush : mut builder.builder -> result () io_error / io, state :=
+  | page when builder.is_empty page -> ok ()
+  | page -> match write_output (str.bytes (builder.view page)) with
+    | ok _ -> (
+      builder.clear page;
+      ok ()
+    )
+    | err cause -> err cause
 
-let has_type : str -> ref string -> bool :=
-  | code t -> text.equal code (string.view t)
+let visit :
+  ref filters -> ref (vec string) -> str -> u32 -> mut pattern -> mut (vec string) ->
+    mut (vec u32) -> mut builder.builder -> result () io_error -> fs.file_type -> str ->
+    result () io_error / alloc, fail oom, io, fs.read, state, diverge :=
+  | _ _ _ _ _ _ _ _ (err cause) _ _ -> err cause
+  | rules _ _ _ _ _ _ _ (ok ()) _ name when ¬rules.hidden ∧ text.starts "." name ->
+    ok ()
+  | rules exts prefix depth x dirs depths page (ok ()) hint name -> (
+    let kind_res := match hint with
+      | fs.other -> (
+        match flush page with
+          | err cause -> err cause
+          | ok _ -> match fs.symlink_metadata "${prefix}${name}" with
+            | ok info   -> ok info.kind
+            | err cause -> err cause
+      )
+      | _        -> ok hint;
+    match kind_res with
+      | err cause -> err cause
+      | ok kind   -> (
+        let allowed := match kind with
+          | fs.file      -> rules.files
+          | fs.directory -> rules.directories
+          | fs.symlink   -> rules.links
+          | _            -> rules.others;
+        let wrote :=
+          match allowed ∧ extension exts 0 name ∧ matches_name rules name x with
+            | false -> ok ()
+            | true  -> (
+              let need := str.len prefix + str.len name + 2;
+              let pre  := match 65536 ≤ builder.len page + need with
+                | true  -> flush page
+                | false -> ok ();
+              match pre with
+                | err cause -> err cause
+                | ok _ -> (
+                  builder.add prefix page;
+                  builder.add name   page;
+                  match kind with
+                    | fs.directory -> builder.add "/\n" page
+                    | _            -> builder.add "\n"  page;
+                  match builder.len page < 65536 with
+                    | true  -> ok ()
+                    | false -> flush page
+                )
+            );
+        match wrote with
+          | err cause -> err cause
+          | ok _ -> (
+            let _ := match kind with
+              | fs.directory when 1 < depth -> (
+                push_str "${prefix}${name}" dirs;
+                push_u32 (depth - 1) depths
+              )
+              | _                           -> ();
+            ok ()
+          )
+      )
+  )
 
-let extension : ref (list string) -> str -> bool :=
-  | nil _           -> true
-  | extensions name -> any (ends_in name) extensions
-
-let ends_in : str -> ref string -> bool :=
-  | name ext -> suffix (string.view ext) name
+let extension : ref (vec string) -> u32 -> str -> bool / diverge :=
+  | exts _ _ when vec.len exts = 0    -> true
+  | exts i name when i < vec.len exts -> (
+    match suffix (string.view exts[i]) name with
+      | true  -> true
+      | false -> extension exts (i + 1) name
+  )
+  | _ _ _ -> false
 
 let suffix : str -> str -> bool :=
   | ext name when 0 < str.len ext ∧ str.len ext < str.len name -> (
