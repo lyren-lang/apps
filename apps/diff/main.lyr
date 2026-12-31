@@ -82,13 +82,26 @@ let valid_utf8 : bytes -> bool / diverge :=
         | err _ -> false
   )
 
+let read_chunks_file :
+  ref fs.handle -> mut (vec u8) ->
+    result () host.io_error / alloc, fail oom, fs.read, state, diverge :=
+  | file dst -> match fs.read_from file 65536 dst with
+    | err cause -> err cause
+    | ok 0      -> ok ()
+    | ok _      -> read_chunks_file file dst
+
+let read_into_file :
+  mut (vec u8) -> ref fs.handle ->
+    result () host.io_error / alloc, fail oom, fs.read, state, diverge :=
+  | dst file -> read_chunks_file file dst
+
 let read_into_vec :
   ref string -> mut (vec u8) ->
     result () host.io_error / alloc, fail oom, io, fs.read, state, diverge :=
   | path dst -> (
     let res := match text.equal (string.view path) "-" with
       | true  -> host.gather_input dst
-      | false -> match fs.read_into path dst with
+      | false -> match fs.open path (read_into_file dst) with
         | ok _      -> ok ()
         | err cause -> err cause;
     match res with
