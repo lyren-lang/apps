@@ -1034,7 +1034,7 @@ let stream :
       | n when 0 < vec.len cmds ∧ (n = 1) -> independent cmds[0] quiet
       | _                                 -> false;
     match is_bulk with
-      | true when 0 < vec.len cmds ∧ (cmds[0].op = 115) -> (
+      | true when 0 < vec.len cmds ∧ (cmds[0].op = 0) -> (
         let key := str.bytes (string.view cmds[0].needle.prefix);
         let rhs := str.bytes (string.view cmds[0].replacement);
         match plain_rhs rhs 0 with
