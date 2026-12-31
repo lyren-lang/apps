@@ -1,39 +1,39 @@
-## Linux x86_64 · AMD EPYC 7763 64-Core Processor · ubuntu-24.04 · 4 visible CPUs
+## Linux x86_64 · INTEL(R) XEON(R) PLATINUM 8573C · ubuntu-24.04 · 4 visible CPUs
 
-Fastest overall: **Lyren 12/27** · Blood 14/27 · Reference 1/27 (Lyren beats Blood 12/27, beats Reference 24/27).
+Fastest overall: **Lyren 10/27** · Blood 16/27 · Reference 1/27 (Lyren beats Blood 10/27, beats Reference 23/27).
 
-6 timed runs after 1 warm-up(s). Times are median ± MAD in ms. Lower is better. Bold marks the fastest time.
+24 timed runs after 1 warm-up(s). Times are median ± MAD in ms. Lower is better. Bold marks the fastest time.
 
-Lyren `0e4b627640e9` · Blood 0.0.26 · Apps `9fb685cd5592`
+Lyren `0e4b627640e9` · Blood 0.0.26 · Apps `44e426f29b63`
 
 Case | Fastest | Lyren | Blood | Reference | Blood / Lyren
 --- | --- | ---: | ---: | ---: | ---:
-`awk/tsv_sum` | **Blood** | 9.012 ± 0.123 | **8.535 ± 0.091** | gawk 116.608 ± 0.347 | 0.95×
-`awk/csv_errors` | **Lyren** | **12.438 ± 0.112** | 46.156 ± 0.349 | gawk 154.123 ± 0.366 | 3.71×
-`diff/unified50k` | **Blood** | 4.025 ± 0.159 | **3.882 ± 0.130** | diff 12.867 ± 0.127 | 0.96×
-`du/tree_sb_1t` | **Blood** | 23.698 ± 0.137 | **22.946 ± 0.319** | du 25.125 ± 0.265 | 0.97×
-`du/tree_b_1t` | **Blood** | 22.919 ± 0.342 | **22.543 ± 0.235** | du 24.662 ± 0.144 | 0.98×
-`fd/tree_ext` | **Lyren** | **4.997 ± 0.039** | 5.514 ± 0.080 | fd 14.629 ± 0.143 | 1.10×
-`fd/tree_match` | **Lyren** | **4.916 ± 0.016** | 5.345 ± 0.047 | fd 14.960 ± 0.130 | 1.09×
-`grep/log_count_1t` | **Blood** | 10.046 ± 0.104 | **7.611 ± 0.102** | rg 10.506 ± 0.178 | 0.76×
-`grep/log_regex_1t` | **Blood** | 22.645 ± 0.256 | **20.454 ± 0.221** | rg 57.323 ± 0.118 | 0.90×
-`grep/tree_count_1t` | **Blood** | 51.555 ± 0.214 | **48.997 ± 0.215** | rg 69.660 ± 0.189 | 0.95×
-`hash/sha256_log50m` | **Blood** | 215.450 ± 0.368 | **36.224 ± 0.108** | sha256sum 189.368 ± 0.247 | 0.17×
-`hash/sha256_batch` | **Blood** | 483.010 ± 0.643 | **79.801 ± 0.334** | sha256sum 422.167 ± 1.113 | 0.17×
-`hash/blake3_log50m` | **b3sum** | 45.314 ± 0.520 | 21.393 ± 1.029 | **b3sum 20.121 ± 0.216** | 0.47×
-`jq/ndjson_levels` | **Lyren** | **20.666 ± 0.073** | 28.048 ± 0.431 | jq 308.428 ± 0.586 | 1.36×
-`jq/ndjson_select` | **Lyren** | **23.100 ± 0.135** | 32.085 ± 0.323 | jq 370.856 ± 1.251 | 1.39×
-`jq/json_array_select` | **Blood** | 28.814 ± 0.298 | **27.167 ± 0.585** | jq 512.631 ± 6.266 | 0.94×
-`sed/log_sub` | **Blood** | 29.770 ± 0.141 | **22.040 ± 0.342** | sed 132.459 ± 1.635 | 0.74×
-`sed/log_delete` | **Blood** | 26.416 ± 0.263 | **24.012 ± 0.407** | sed 132.336 ± 0.594 | 0.91×
-`sed/log_filter` | **Blood** | 10.171 ± 0.025 | **9.819 ± 0.177** | sed 66.052 ± 0.448 | 0.97×
-`sed/log_ere_multi` | **Lyren** | **87.204 ± 1.027** | 105.349 ± 0.604 | sed 598.708 ± 0.773 | 1.21×
-`sort/lex_1t` | **Blood** | 135.118 ± 5.180 | **90.035 ± 3.447** | sort 268.507 ± 3.235 | 0.67×
-`sort/numeric_1t` | **Lyren** | **16.522 ± 0.479** | 22.976 ± 1.275 | sort 283.701 ± 0.891 | 1.39×
-`sort/unique_1t` | **Lyren** | **13.812 ± 0.686** | 23.860 ± 0.207 | sort 156.601 ± 0.658 | 1.73×
-`sort/reverse_1t` | **Lyren** | **18.618 ± 0.492** | 22.942 ± 0.445 | sort 160.028 ± 1.375 | 1.23×
-`wc/log_lines` | **Lyren** | **6.774 ± 0.210** | 21.817 ± 0.225 | wc 7.807 ± 0.065 | 3.22×
-`wc/log_chars` | **Lyren** | **0.324 ± 0.018** | 0.819 ± 0.029 | wc 2.229 ± 0.041 | 2.53×
-`wc/tsv_words` | **Lyren** | **2.664 ± 0.116** | 7.285 ± 0.080 | wc 28.025 ± 0.257 | 2.73×
+`awk/tsv_sum` | **Blood** | 8.621 ± 0.223 | **7.611 ± 0.242** | gawk 95.668 ± 0.390 | 0.88×
+`awk/csv_errors` | **Lyren** | **11.876 ± 0.212** | 42.994 ± 0.277 | gawk 126.882 ± 0.667 | 3.62×
+`diff/unified50k` | **Blood** | 2.887 ± 0.060 | **2.462 ± 0.058** | diff 8.062 ± 0.128 | 0.85×
+`du/tree_sb_1t` | **Blood** | 8.454 ± 0.145 | **8.003 ± 0.070** | du 9.868 ± 0.087 | 0.95×
+`du/tree_b_1t` | **Blood** | 8.436 ± 0.120 | **8.112 ± 0.060** | du 9.884 ± 0.064 | 0.96×
+`fd/tree_ext` | **Lyren** | **2.656 ± 0.045** | 2.975 ± 0.038 | fd 10.505 ± 0.122 | 1.12×
+`fd/tree_match` | **Lyren** | **2.690 ± 0.035** | 2.824 ± 0.062 | fd 9.806 ± 0.099 | 1.05×
+`grep/log_count_1t` | **Blood** | 7.986 ± 0.061 | **4.753 ± 0.062** | rg 6.903 ± 0.073 | 0.60×
+`grep/log_regex_1t` | **Blood** | 19.825 ± 0.286 | **18.558 ± 0.238** | rg 53.989 ± 0.364 | 0.94×
+`grep/tree_count_1t` | **Blood** | 19.818 ± 0.195 | **18.628 ± 0.203** | rg 30.748 ± 0.385 | 0.94×
+`hash/sha256_log50m` | **Blood** | 187.355 ± 1.255 | **36.708 ± 0.190** | sha256sum 168.712 ± 0.505 | 0.20×
+`hash/sha256_batch` | **Blood** | 421.302 ± 2.874 | **82.385 ± 0.366** | sha256sum 378.226 ± 1.515 | 0.20×
+`hash/blake3_log50m` | **b3sum** | 33.270 ± 0.506 | 20.158 ± 0.335 | **b3sum 11.671 ± 0.283** | 0.61×
+`jq/ndjson_levels` | **Lyren** | **19.356 ± 0.177** | 25.091 ± 0.432 | jq 286.518 ± 1.277 | 1.30×
+`jq/ndjson_select` | **Lyren** | **20.773 ± 0.343** | 27.965 ± 0.419 | jq 351.168 ± 1.209 | 1.35×
+`jq/json_array_select` | **Blood** | 25.365 ± 1.034 | **22.710 ± 1.116** | jq 414.120 ± 2.175 | 0.90×
+`sed/log_sub` | **Blood** | 22.111 ± 0.176 | **20.277 ± 0.154** | sed 98.144 ± 0.626 | 0.92×
+`sed/log_delete` | **Blood** | 21.336 ± 0.134 | **20.335 ± 0.245** | sed 91.704 ± 0.533 | 0.95×
+`sed/log_filter` | **Blood** | 7.917 ± 0.224 | **7.767 ± 0.228** | sed 52.968 ± 0.348 | 0.98×
+`sed/log_ere_multi` | **Lyren** | **75.157 ± 0.360** | 87.729 ± 0.346 | sed 489.173 ± 2.655 | 1.17×
+`sort/lex_1t` | **Blood** | 100.342 ± 2.291 | **73.087 ± 1.671** | sort 158.501 ± 4.043 | 0.73×
+`sort/numeric_1t` | **Lyren** | **13.609 ± 0.220** | 24.235 ± 0.571 | sort 260.643 ± 1.506 | 1.78×
+`sort/unique_1t` | **Lyren** | **11.274 ± 0.236** | 20.697 ± 0.467 | sort 144.614 ± 0.523 | 1.84×
+`sort/reverse_1t` | **Lyren** | **14.059 ± 0.191** | 18.171 ± 0.329 | sort 146.500 ± 0.928 | 1.29×
+`wc/log_lines` | **Blood** | 4.894 ± 0.059 | **4.297 ± 0.032** | wc 4.902 ± 0.051 | 0.88×
+`wc/log_chars` | **Lyren** | **0.222 ± 0.010** | 0.510 ± 0.013 | wc 1.829 ± 0.030 | 2.30×
+`wc/tsv_words` | **Blood** | 2.265 ± 0.031 | **2.131 ± 0.028** | wc 24.713 ± 0.131 | 0.94×
 
 Ratios above 1 favour the denominator.
