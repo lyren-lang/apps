@@ -154,7 +154,7 @@ let compile : bytes -> bool -> result pattern string / diverge, alloc, fail oom 
       | _ -> err "unsupported or empty pattern"
   )
 
-let validate : bytes -> u32 -> bool -> result () string / diverge :=
+let validate : bytes -> u32 -> bool -> result () string / alloc, fail oom, diverge :=
   | data i capture when i < slice.len data -> (
     match data[i] with
       | 92 -> (

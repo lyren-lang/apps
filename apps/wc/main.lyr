@@ -23,9 +23,9 @@ let octets : u32 := 8
 
 let longest : u32 := 16
 
-let usage :
-  string :=
-  "Usage: lwc [-lwcmL] [--] [FILE ...]\nCount lines, words and bytes in the C locale. Use - for standard input.\n  -l, --lines            count line feeds\n  -w, --words            count runs of non-blank bytes\n  -c, --bytes            count bytes\n  -m, --chars            count single-byte characters\n  -L, --max-line-length  show the longest display line\n"
+let usage : () -> string / alloc, fail oom :=
+  | () ->
+    "Usage: lwc [-lwcmL] [--] [FILE ...]\nCount lines, words and bytes in the C locale. Use - for standard input.\n  -l, --lines            count line feeds\n  -w, --words            count runs of non-blank bytes\n  -c, --bytes            count bytes\n  -m, --chars            count single-byte characters\n  -L, --max-line-length  show the longest display line\n"
 
 let counts := (
   breaks : u64,
@@ -43,8 +43,8 @@ let options : u32 -> u32 -> host.exit / alloc, fail oom, state, diverge, fs.read
   | at mask -> match host.argument at with
     | none          -> begin at mask false
     | some "--"     -> begin (at + 1) mask true
-    | some "--help" -> write usage
-    | some "-h"     -> write usage
+    | some "--help" -> write (usage ())
+    | some "-h"     -> write (usage ())
     | some x -> match option_bits (string.view x) with
       | none   -> begin at mask false
       | some 0 -> (

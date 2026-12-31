@@ -14,9 +14,9 @@ let env.core.(
 
 let env.std.(cpu, cpu.(avx2, has), fs, hash, host, num.u32, text, vec)
 
-let usage :
-  string :=
-  "Usage: ldiff [-u] [-U N] [-q] [--label OLD] [--label NEW] [--] FILE FILE\nUse - for standard input.\n  -u, --unified  Unified patch (default)\n  -U N           Set context lines (default 3)\n  -q, --brief    Only report whether files differ\n  -L, --label    Replace a filename, first old then new\n"
+let usage : () -> string / alloc, fail oom :=
+  | () ->
+    "Usage: ldiff [-u] [-U N] [-q] [--label OLD] [--label NEW] [--] FILE FILE\nUse - for standard input.\n  -u, --unified  Unified patch (default)\n  -U N           Set context lines (default 3)\n  -q, --brief    Only report whether files differ\n  -L, --label    Replace a filename, first old then new\n"
 
 let trouble : ref string -> host.exit / io, alloc, fail oom :=
   | message -> (
@@ -1058,7 +1058,7 @@ let run :
       | 2 -> compare context brief a b (ref labels[0]) (ref labels[1])
       | _ -> trouble "too many labels"
   )
-  | _ _ _ _ -> trouble usage
+  | _ _ _ _ -> trouble (usage ())
 
 let parse :
   u32 -> u32 -> bool -> bool -> mut (vec string) -> mut (vec string) ->
@@ -1071,8 +1071,8 @@ let parse :
         | ok _  -> parse (idx + 1) context brief false labels files
     )
     | some word -> match word with
-      | "--help"    -> write_str usage host.success
-      | "-h"        -> write_str usage host.success
+      | "--help"    -> write_str (usage ()) host.success
+      | "-h"        -> write_str (usage ()) host.success
       | "--"        -> parse (idx + 1) context brief false labels files
       | "-u"        -> parse (idx + 1) context brief true  labels files
       | "--unified" -> parse (idx + 1) context brief true  labels files
