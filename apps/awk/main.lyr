@@ -664,7 +664,36 @@ let reduce_chunk3 :
               | false -> (i + end_off, i + end_off)
       )
       | false -> bounds b i sep 3;
-    let (n, stop) := sum_prefix b start;
+    let (n, stop) := match 3 < slice.len b ∧ start < slice.len b - 3 with
+      | true  -> (
+        let word := u32 b[
+          start
+        ] | (
+          u32 b[start + 1] << 8
+        ) | (u32 b[start + 2] << 16) | (u32 b[start + 3] << 24);
+        let digits := word - 0x30303030;
+        match (digits | (word + 0x46464646)) & 0x80808080 with
+          | 0 -> (
+            let pairs := ((digits * 2561) >> 8) & 0x00ff00ff;
+            let n4    := (pairs * 6553601) >> 16;
+            match 5 < slice.len b ∧ start < slice.len b - 5 with
+              | false -> prefix b (start + 4) n4
+              | true  -> (
+                let c4 := u32 b[start + 4] - 48;
+                match c4 with
+                  | d4 when d4 < 10 -> (
+                    let n5 := n4 * 10 + d4;
+                    let c5 := u32 b[start + 5] - 48;
+                    match c5 with
+                      | e when e < 10 -> prefix b (start + 5) n5
+                      | _             -> (n5, start + 5)
+                  )
+                  | _               -> (n4, start + 4)
+              )
+          )
+          | _ -> prefix b start 0
+      )
+      | false -> prefix b start 0;
     match n with
       | _ when start < stop ∧ n < 429496729 ∧ part ≤ 0xffffffff - n ->
         reduce_chunk3 b sep (end + 1) (nr + 1) sum (part + n)
