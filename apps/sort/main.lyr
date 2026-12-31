@@ -3,7 +3,7 @@ let env.std.(
   cpu,
   cpu.(avx2, has),
   fs, host, num.u32,
-  host.(exit, failure, success),
+  host.(exit, failure, success, io_error),
   vec,
 )
 
@@ -16,7 +16,7 @@ let env.core.(
   mem.(alloc, arena, mut, ref, stack),
   num.(u8, u32, u64),
   option.(none, option, some),
-  result.(err, ok),
+  result.(err, ok, result),
   simd.(simd),
   text.(bytes, str, string),
 )
@@ -66,6 +66,14 @@ let switches : bytes -> u32 -> u32 -> option u32 / diverge :=
   )
   | _ _ flags -> some flags
 
+let read_all :
+  mut (vec u8) -> ref fs.handle ->
+    result () io_error / alloc, fail oom, fs.read, state, diverge :=
+  | data file -> match fs.read_from file 65536 data with
+    | err cause -> err cause
+    | ok 0      -> ok ()
+    | ok _      -> read_all data file
+
 let run :
   u32 -> option string ->
     exit / alloc, fail oom, fail bounds, fs.read, io, state, diverge :=
@@ -74,7 +82,7 @@ let run :
     let read := match file with
       | none     -> host.gather_input data
       | some "-" -> host.gather_input data
-      | some path -> match fs.read_into path data with
+      | some path -> match fs.open path (read_all data) with
         | err e -> err e
         | ok _  -> ok ();
     match read with
