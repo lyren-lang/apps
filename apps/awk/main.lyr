@@ -613,9 +613,10 @@ let first_zero_in : u64 -> u32 :=
 // Column three is the common numeric sum. A 32-byte window covers almost
 // every row, so find the newline and the second separator there directly.
 // Long rows and short tails fall back to the general bounds scan.
-let reduce_chunk3 :
-  bytes -> u8 -> u32 -> u32 -> i64 -> u32 -> (u32, i64, u32) / fail problem, diverge :=
-  | b sep i nr sum part when i < slice.len b -> (
+let reduce_chunk3_key :
+  bytes -> u8 -> u64 -> u32 -> u32 -> i64 -> u32 ->
+    (u32, i64, u32) / fail problem, diverge :=
+  | b sep key i nr sum part when i < slice.len b -> (
     let (start, end) := match 31 < slice.len b ∧ i < slice.len b - 31 with
       | true  -> (
         let a       := read64 b i;
@@ -638,7 +639,6 @@ let reduce_chunk3 :
                 | _ -> match at b (i + 32) with
                   | 10 -> 32
                   | _  -> 33;
-        let key    := u64 sep * 0x0101010101010101;
         let s0     := equal_bytes (a ^ key);
         let s1     := equal_bytes (c ^ key);
         let second := match s0 with
@@ -667,24 +667,25 @@ let reduce_chunk3 :
     let (n, stop) := sum_prefix b start;
     match n with
       | _ when start < stop ∧ n < 429496729 ∧ part ≤ 0xffffffff - n ->
-        reduce_chunk3 b sep (end + 1) (nr + 1) sum (part + n)
+        reduce_chunk3_key b sep key (end + 1) (nr + 1) sum (part + n)
       | _ -> (
         match end with
           | _ when start ≤ end ∧ end ≤ slice.len b -> (
             let x    := integer (field b[start..end] 0 sep 1);
             let next := plus (flush sum part) x;
-            reduce_chunk3 b sep (end + 1) (nr + 1) next 0
+            reduce_chunk3_key b sep key (end + 1) (nr + 1) next 0
           )
           | _                                      -> fail overflow
       )
   )
-  | _ _ _ nr sum part -> (nr, sum, part)
+  | _ _ _ _ nr sum part -> (nr, sum, part)
 
 let reduce_chunk :
   bytes -> u8 -> u32 -> u32 -> u32 -> i64 -> u32 ->
     (u32, i64, u32) / fail problem, diverge :=
   // Dispatch the common third-column sum to its compact byte-mask scanner.
-  | b sep target i nr sum part when target = 3 -> reduce_chunk3 b sep i nr sum part
+  | b sep target i nr sum part when target = 3 ->
+    reduce_chunk3_key b sep (u64 sep * 0x0101010101010101) i nr sum part
   | b sep target i nr sum part when i < slice.len b -> (
     let (start, end) := bounds b i sep target;
     let (n, stop) := sum_prefix b start;
