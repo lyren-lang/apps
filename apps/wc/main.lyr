@@ -144,7 +144,7 @@ let opened :
 let read_stdin :
   u32 -> result counts host.io_error / alloc, fail oom, state, diverge, fs.read, io :=
   | mask -> (
-    let room := arena 131072;
+    let room := arena 524288;
     let data := mut (vec.empty_in room ());
     match cpu.find avx2 with
       | some p -> blocks_stdin32 p mask zero false 0 data
@@ -155,7 +155,7 @@ let read_handle :
   u32 -> ref fs.handle ->
     result counts host.io_error / alloc, fail oom, state, diverge, fs.read, io :=
   | mask file -> (
-    let room := arena 131072;
+    let room := arena 524288;
     let data := mut (vec.empty_in room ());
     match cpu.find avx2 with
       | some p -> blocks_handle32 p mask file zero false 0 data
@@ -234,7 +234,7 @@ let count_block32 :
 let blocks_stdin16 :
   u32 -> counts -> bool -> u64 -> mut (vec u8) ->
     result counts host.io_error / alloc, fail oom, state, diverge, fs.read, io :=
-  | mask sum inside column data -> match host.read_input_into 65536 data with
+  | mask sum inside column data -> match host.read_input_into 262144 data with
     | err cause -> err cause
     | ok 0      -> ok sum
     | ok n -> (
@@ -248,7 +248,7 @@ let blocks_stdin16 :
 let blocks_stdin32 :
   has avx2 -> u32 -> counts -> bool -> u64 -> mut (vec u8) ->
     result counts host.io_error / alloc, fail oom, state, diverge, fs.read, io :=
-  | p mask sum inside column data -> match host.read_input_into 65536 data with
+  | p mask sum inside column data -> match host.read_input_into 262144 data with
     | err cause -> err cause
     | ok 0      -> ok sum
     | ok n -> (
@@ -262,7 +262,7 @@ let blocks_stdin32 :
 let blocks_handle16 :
   u32 -> ref fs.handle -> counts -> bool -> u64 -> mut (vec u8) ->
     result counts host.io_error / alloc, fail oom, state, diverge, fs.read, io :=
-  | mask file sum inside column data -> match fs.read_from file 65536 data with
+  | mask file sum inside column data -> match fs.read_from file 262144 data with
     | err cause -> err cause
     | ok 0      -> ok sum
     | ok n -> (
@@ -276,7 +276,7 @@ let blocks_handle16 :
 let blocks_handle32 :
   has avx2 -> u32 -> ref fs.handle -> counts -> bool -> u64 -> mut (vec u8) ->
     result counts host.io_error / alloc, fail oom, state, diverge, fs.read, io :=
-  | p mask file sum inside column data -> match fs.read_from file 65536 data with
+  | p mask file sum inside column data -> match fs.read_from file 262144 data with
     | err cause -> err cause
     | ok 0      -> ok sum
     | ok n -> (
@@ -581,7 +581,7 @@ let added : counts -> counts -> counts :=
       width  := u64.greatest a.width b.width,
     )
 
-let row : u32 -> u32 -> counts -> ref string -> host.exit / io :=
+let row : u32 -> u32 -> counts -> ref string -> host.exit / io, alloc, fail oom :=
   | mask width got suffix -> (
     let result :=
       ""
@@ -593,7 +593,7 @@ let row : u32 -> u32 -> counts -> ref string -> host.exit / io :=
     write "${result}${suffix}\n"
   )
 
-let field : u32 -> u32 -> u64 -> string -> string :=
+let field : u32 -> u32 -> u64 -> string -> string / alloc, fail oom :=
   | 0 _ _ made     -> made
   | _ width n made -> (
     let digits := u64.digits n;
@@ -605,12 +605,12 @@ let field : u32 -> u32 -> u64 -> string -> string :=
       | _ -> "${made} ${gap}${n}"
   )
 
-let write : ref string -> host.exit / io :=
+let write : ref string -> host.exit / io, alloc, fail oom :=
   | line -> match host.print line with
     | ok _      -> host.success
     | err cause -> failed "standard output" cause
 
-let failed : ref string -> host.io_error -> host.exit / io :=
+let failed : ref string -> host.io_error -> host.exit / io, alloc, fail oom :=
   | name cause -> (
     host.warn    "lwc: ${name}: ${host.reason cause}";
     host.failure 1

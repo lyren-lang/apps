@@ -48,7 +48,7 @@ let span : bytes -> u32 -> u32 -> bytes :=
   | data i j when i ≤ j ∧ j ≤ slice.len data -> data[i..j]
   | data _ _ -> data[0..0]
 
-let part : bytes -> u32 -> u32 -> string :=
+let part : bytes -> u32 -> u32 -> string / alloc, fail oom :=
   | data i j -> match str.from_utf8 (span data i j) with
     | ok s  -> "${s}"
     | err _ -> ""
@@ -122,7 +122,7 @@ let literal : bytes -> u32 -> bool -> bool :=
   )
   | _ _ _ -> true
 
-let compile : bytes -> bool -> result pattern string / diverge :=
+let compile : bytes -> bool -> result pattern string / diverge, alloc, fail oom :=
   | data extended -> (
     let n := slice.len data;
     let i := next_byte data 0 40;
@@ -173,7 +173,8 @@ let is_global : u32 -> u32 -> bool :=
   | _ _                -> false
 
 let parse_op :
-  bytes -> u32 -> bool -> u32 -> u32 -> string -> result command string / diverge :=
+  bytes -> u32 -> bool -> u32 -> u32 -> string ->
+    result command string / diverge, alloc, fail oom :=
   | data i extended first last address -> (
     let n  := slice.len data;
     let op := octet data i;
@@ -228,7 +229,7 @@ let parse_op :
       | _   -> err "unknown command: `${part data i (i + 1)}'"
   )
 
-let parse : bytes -> bool -> result command string / diverge :=
+let parse : bytes -> bool -> result command string / diverge, alloc, fail oom :=
   | data extended -> match octet data 0 with
     | 47 -> (
       let end := next_byte data 1 47;
@@ -1005,7 +1006,7 @@ let read_chunks :
   (u32 -> mut (vec u8) -> result u32 io_error / (alloc, fail oom, state, e)) ->
     ref (vec command) -> bool -> mut (vec u8) -> mut buffers ->
     result () io_error / (alloc, fail oom, state, io, diverge, e) :=
-  | more cmds quiet data buf -> match more 131072 data with
+  | more cmds quiet data buf -> match more 262144 data with
     | err cause -> err cause
     | ok 0 -> (
       let _ := match vec.len buf.line with
@@ -1092,7 +1093,7 @@ let file_stream :
     result () io_error / alloc, fail oom, fs.read, io, state, diverge :=
   | cmds quiet file -> stream cmds quiet (fs.read_from file)
 
-let error : string -> exit / io :=
+let error : string -> exit / io, alloc, fail oom :=
   | msg -> (
     warn "lsed: ${msg}";
     failure 2
@@ -1139,7 +1140,7 @@ let add_script : string -> mut (vec string) -> () / alloc, fail oom, state :=
     | err _ -> fail (oom ())
     | ok _  -> ()
 
-let help : () -> exit / io :=
+let help : () -> exit / io, alloc, fail oom :=
   | () ->
     match print "Usage: lsed [-E] [-n] (SCRIPT | -e SCRIPT ...) [FILE|-]\nCommands: [N|N,M|/literal/]p, d, s/pattern/replacement/[g]\n-E enables a trailing ([a-z]+) capture. -n suppresses automatic printing.\n" with
       | ok _      -> success

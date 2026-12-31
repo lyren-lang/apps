@@ -18,18 +18,18 @@ let usage :
   string :=
   "Usage: ldiff [-u] [-U N] [-q] [--label OLD] [--label NEW] [--] FILE FILE\nUse - for standard input.\n  -u, --unified  Unified patch (default)\n  -U N           Set context lines (default 3)\n  -q, --brief    Only report whether files differ\n  -L, --label    Replace a filename, first old then new\n"
 
-let trouble : ref string -> host.exit / io :=
+let trouble : ref string -> host.exit / io, alloc, fail oom :=
   | message -> (
     host.warn    "ldiff: ${message}";
     host.failure 2
   )
 
-let write_str : ref string -> host.exit -> host.exit / io :=
+let write_str : ref string -> host.exit -> host.exit / io, alloc, fail oom :=
   | message status -> match host.print message with
     | ok _      -> status
     | err cause -> trouble (host.reason cause)
 
-let write_bytes : bytes -> host.exit -> host.exit / io :=
+let write_bytes : bytes -> host.exit -> host.exit / io, alloc, fail oom :=
   | data status -> match host.write_output data with
     | ok _      -> status
     | err cause -> trouble (host.reason cause)

@@ -42,7 +42,7 @@ let main : () -> exit / alloc, fail oom, io, fs.read, state, diverge :=
     parse 0 false 4294967295 false false false false exts 0 "" ""
   )
 
-let bad : ref string -> exit / io :=
+let bad : ref string -> exit / io, alloc, fail oom :=
   | msg -> (
     warn "lfd: ${msg}";
     failure 2
@@ -320,7 +320,7 @@ let walk :
     | 0 -> flush buffer
     | n -> walk_pop (n - 1) rules exts re dirs depths buffer
 
-let get_str : ref (vec string) -> u32 -> string :=
+let get_str : ref (vec string) -> u32 -> string / alloc, fail oom :=
   | items i when i < vec.len items -> "${items[i]}"
   | _ _ -> ""
 

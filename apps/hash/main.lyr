@@ -123,10 +123,10 @@ let blocks :
   )
   | _ _ _ _ -> ()
 
-let hex : u32 -> string :=
+let hex : u32 -> string / alloc, fail oom :=
   | x -> fmt.zeros 8 (fmt.based num.hexadecimal (u64 x))
 
-let digest : ref (array u32 8) -> string :=
+let digest : ref (array u32 8) -> string / alloc, fail oom :=
   | h -> (
     let first := "${hex h[0]}${hex h[1]}${hex h[2]}${hex h[3]}";
     "${first}${hex h[4]}${hex h[5]}${hex h[6]}${hex h[7]}"
@@ -758,7 +758,7 @@ let merge :
     | err _ -> fail (oom ())
     | ok _  -> true
 
-let finish : array u32 8 -> mut (vec u32) -> string / state, diverge :=
+let finish : array u32 8 -> mut (vec u32) -> string / state, diverge, alloc, fail oom :=
   | cv stack -> match pop_cv stack with
     | none ->
       digest [

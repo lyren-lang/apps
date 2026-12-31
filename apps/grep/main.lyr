@@ -42,7 +42,7 @@ let main : () -> exit / alloc, fail oom, fs.read, io, state, diverge :=
     | err _     -> error "out of memory"
     | ok status -> status
 
-let error : ref string -> exit / io :=
+let error : ref string -> exit / io, alloc, fail oom :=
   | message -> (
     warn "lgrep: ${message}";
     failure 2
@@ -689,7 +689,7 @@ let stdin :
   | count search re s out -> (
     let res := match with (
       attempt oom
-    ) (lines count true 65536 search re "" read_input_into 0 0 s out) with
+    ) (lines count true 262144 search re "" read_input_into 0 0 s out) with
       | err cause -> (
         let _ := flush (ok 0) out;
         fail cause
@@ -706,7 +706,7 @@ let read_file :
     vec.truncate 0 s;
     match with (
       attempt oom
-    ) (lines count false 65536 search re prefix (fs.read_from file) 0 0 s out) with
+    ) (lines count false 262144 search re prefix (fs.read_from file) 0 0 s out) with
       | err cause -> (
         let _ := flush (ok 0) out;
         fail cause
@@ -744,7 +744,8 @@ let emit :
       | _                 -> ok n
   )
 
-let finish : bool -> bool -> ref string -> result u64 io_error -> exit / io :=
+let finish :
+  bool -> bool -> ref string -> result u64 io_error -> exit / io, alloc, fail oom :=
   | _ _ name (err cause) -> error "${name}: ${reason cause}"
   | _ _ _ (ok 0)         -> failure 1
   | true nested name (ok n) -> (
