@@ -364,7 +364,7 @@ let emit : bytes -> () / fail problem, io :=
 
 let display :
   ref operand -> bool -> bytes -> u8 -> u32 -> i64 -> bool ->
-    () / io, fail problem, diverge :=
+    () / io, fail problem, diverge, alloc, fail oom :=
   | (column n) false line sep _ _ _ -> emit (field line 0 sep n)
   | total false _ _ _ _ false       -> ()
   | x _ line sep nr sum _ -> (
@@ -382,7 +382,7 @@ let plus : i64 -> i64 -> i64 / fail problem :=
 
 let execute :
   ref action -> bytes -> u8 -> u32 -> i64 -> bool ->
-    (i64, bool) / io, fail problem, diverge :=
+    (i64, bool) / io, fail problem, diverge, alloc, fail oom :=
   | skip _ _ _ sum set -> (sum, set)
   | (add x) line sep nr sum _ -> (
     let n := value x line sep nr sum;
@@ -406,7 +406,7 @@ let line_end : bytes -> u32 -> u32 :=
 
 let rows :
   ref program -> slice condition -> bytes -> u8 -> u32 -> u32 -> i64 -> bool -> u32 ->
-    () / io, fail problem, diverge :=
+    () / io, fail problem, diverge, alloc, fail oom :=
   | p tests b sep i nr sum set last when i < slice.len b -> (
     let j := line_end b i;
     match j with
@@ -707,7 +707,7 @@ let stream_reduce_loop :
   ref fs.handle -> u8 -> u32 -> mut (vec u8) -> u32 -> i64 -> u32 ->
     result (u32, i64, u32) io_error
       / alloc, fail oom, fail problem, fs.read, state, diverge :=
-  | file sep target data nr sum part -> match fs.read_from file 65536 data with
+  | file sep target data nr sum part -> match fs.read_from file 262144 data with
     | err cause -> err cause
     | ok 0 -> (
       match vec.len data with
@@ -772,7 +772,7 @@ let stream_count_loop :
     result (u32, u32, bool) io_error
       / alloc, fail oom, fail problem, fs.read, state, diverge :=
   | file sep target want data skip_left nr matched set ->
-    match fs.read_from file 65536 data with
+    match fs.read_from file 262144 data with
       | err cause -> err cause
       | ok 0 -> (
         match vec.len data with
@@ -829,7 +829,7 @@ let flush : i64 -> u32 -> i64 / fail problem :=
 // Flush non-negative terms before a signed one can hide an earlier overflow.
 let reduce :
   ref program -> slice condition -> bytes -> u8 -> u32 -> u32 -> u32 -> i64 -> u32 ->
-    u32 -> () / io, fail problem, diverge :=
+    u32 -> () / io, fail problem, diverge, alloc, fail oom :=
   | p tests b sep target i nr sum part last when i < slice.len b -> (
     let (start, end) := bounds b i sep target;
     let (n, stop) := sum_prefix b start;
@@ -853,7 +853,7 @@ let reduce :
 // Uses the same SWAR bounds finder to skip straight to the target column and line end.
 let count_eq :
   ref program -> slice condition -> bytes -> u8 -> u32 -> u32 -> u32 -> u32 -> u32 ->
-    bool -> u32 -> () / io, fail problem, diverge :=
+    bool -> u32 -> () / io, fail problem, diverge, alloc, fail oom :=
   | p tests b sep target want i nr matched set last when i < slice.len b -> (
     let (start, end) := bounds b i sep target;
     let (n, stop) := prefix b start 0;
@@ -883,7 +883,7 @@ let count_eq :
 
 let skip_rows :
   ref program -> slice condition -> bytes -> u8 -> u32 -> u32 -> u32 -> u32 -> u32 ->
-    u32 -> () / io, fail problem, diverge :=
+    u32 -> () / io, fail problem, diverge, alloc, fail oom :=
   | p tests b sep target want left i nr last when 0 < left ∧ i < slice.len b -> (
     let end := find_lf b i;
     skip_rows p tests b sep target want (left - 1) (end + 1) (nr + 1) i
@@ -912,7 +912,8 @@ let eq_column_lit : ref condition -> option (u32, u32) :=
     | _                                                               -> none
 
 let records :
-  ref program -> slice condition -> bytes -> u8 -> () / io, fail problem, diverge :=
+  ref program -> slice condition -> bytes -> u8 ->
+    () / io, fail problem, diverge, alloc, fail oom :=
   | p tests b sep -> match slice.len tests with
     | 0 when ¬(sep = 32) ∧ (sep < 48 ∨ 57 < sep) -> (
       match p.body with
@@ -935,7 +936,7 @@ let records :
     )
     | _                                          -> rows p tests b sep 0 0 0 false 0
 
-let stop : string -> exit / io :=
+let stop : string -> exit / io, alloc, fail oom :=
   | message -> (
     let _ := print_error "lawk: ${message}\n";
     failure 2
@@ -1060,7 +1061,7 @@ let command : () -> exit / io, fs.read, alloc, state, fail oom, fail problem, di
         | _        -> run 32 0
     )
 
-let main : () -> exit / io, fs.read, alloc, state, diverge :=
+let main : () -> exit / io, fs.read, alloc, state, diverge, fail oom :=
   | () -> match with (attempt oom) (with (attempt problem) (command ())) with
     | err _                 -> stop "input or program too large"
     | ok (err syntax)       -> stop "invalid arguments or program (see --help)"

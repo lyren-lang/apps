@@ -23,13 +23,13 @@ let env.core.(
 
 let desk := arena 536870912
 
-let problem : ref string -> exit / io :=
+let problem : ref string -> exit / io, alloc, fail oom :=
   | message -> (
     host.warn message;
     failure 2
   )
 
-let main : () -> exit / alloc, fail bounds, fs.read, io, state, diverge :=
+let main : () -> exit / alloc, fail bounds, fs.read, io, state, diverge, fail oom :=
   | () -> match with (attempt oom) (options 0 0 none false) with
     | err _     -> problem "lsort: insufficient memory"
     | ok status -> status

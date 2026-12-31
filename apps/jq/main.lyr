@@ -768,7 +768,7 @@ let name_end : u32 -> str -> u32 / diverge :=
     | some 95 -> name_end (i + 1) s
     | _       -> i
 
-let check_name : str -> () / fail string, diverge :=
+let check_name : str -> () / fail string, diverge, alloc, fail oom :=
   | "" -> fail_s "empty field"
   | s  -> match name_end 0 s with
     | n when n = str.len s -> ()
@@ -1806,7 +1806,7 @@ let ndjson_stream_chunk :
 let read_rest_file :
   ref fs.handle -> mut (vec u8) ->
     result () io_error / alloc, fail oom, fs.read, state, diverge :=
-  | file data -> match fs.read_from file 65536 data with
+  | file data -> match fs.read_from file 262144 data with
     | err cause -> err cause
     | ok 0      -> ok ()
     | ok _      -> read_rest_file file data
@@ -1815,7 +1815,7 @@ let stream_ndjson_file :
   provider -> ref mode -> ref plan -> ref fs.handle -> mut (vec u8) -> mut (vec span) ->
     mut (vec u8) ->
     result () io_error / io, alloc, fail oom, fail string, fs.read, state, diverge :=
-  | room m p file data table page -> match fs.read_from file 65536 data with
+  | room m p file data table page -> match fs.read_from file 262144 data with
     | err cause -> err cause
     | ok 0 -> (
       let v := vec.view data;
@@ -1866,7 +1866,7 @@ let from_file :
   | m p file -> (
     let room := arena 4294967295;
     let data := mut (vec.empty_in room ());
-    match fs.read_from file 65536 data with
+    match fs.read_from file 262144 data with
       | err cause -> err cause
       | ok 0      -> ok ()
       | ok _ -> (
