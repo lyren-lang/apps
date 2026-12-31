@@ -1955,6 +1955,11 @@ let from_file :
       )
   )
 
+let read_into_file64 :
+  mut (vec u8) -> ref fs.handle ->
+    result () io_error / alloc, fail oom, fs.read, state, diverge :=
+  | data file -> read_rest_file file data
+
 let file :
   ref mode -> ref plan -> ref string ->
     () / io, alloc, fail oom, fail string, fs.read, state, diverge :=
@@ -1978,7 +1983,7 @@ let file :
         | false -> (
           let room := arena 4294967295;
           let data := mut (vec.empty_in room ());
-          match fs.read_into name data with
+          match fs.open name (read_into_file64 data) with
             | err cause -> fail "${name}: ${host.reason cause}"
             | ok _ -> match valid_utf8 (vec.view data) with
               | false -> fail_s "invalid UTF-8"
