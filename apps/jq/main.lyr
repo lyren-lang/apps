@@ -21,9 +21,9 @@ let env.std.(
   num.i64, num.u32, text, text.builder, vec,
 )
 
-let usage :
-  string :=
-  "Usage: ljq [-r] [-c] FILTER [FILE ...]\nFilters: .path, .[], select(.path >= NUMBER), {key, ...}, pipes"
+let usage : () -> string / alloc, fail oom :=
+  | () ->
+    "Usage: ljq [-r] [-c] FILTER [FILE ...]\nFilters: .path, .[], select(.path >= NUMBER), {key, ...}, pipes"
 
 let cmp_op := (
   | op_eq
@@ -197,7 +197,7 @@ let put_byte : u8 -> mut (vec u8) -> () / alloc, fail oom, state :=
     | ok _  -> ()
     | err _ -> fail (oom ())
 
-let flush : mut (vec u8) -> () / io, state, fail string :=
+let flush : mut (vec u8) -> () / io, state, fail string, alloc, fail oom :=
   | page when vec.len page = 0 -> ()
   | page -> (
     let answer := host.write_output (vec.view page);
@@ -207,7 +207,7 @@ let flush : mut (vec u8) -> () / io, state, fail string :=
       | err cause -> fail (host.reason cause)
   )
 
-let drain : mut (vec u8) -> () / io, state, fail string :=
+let drain : mut (vec u8) -> () / io, state, fail string, alloc, fail oom :=
   | page when vec.len page < 262144 -> ()
   | page -> flush page
 
@@ -248,13 +248,13 @@ let is_finite : f64 -> bool :=
     | infinite -> false
     | _        -> true
 
-let hex_nibble : u8 -> u32 / fail string :=
+let hex_nibble : u8 -> u32 / fail string, alloc, fail oom :=
   | c when 48 ≤ c ∧ c ≤ 57  -> u32 c - 48
   | c when 65 ≤ c ∧ c ≤ 70  -> u32 c - 55
   | c when 97 ≤ c ∧ c ≤ 102 -> u32 c - 87
   | _                       -> fail_s "invalid JSON: bad unicode escape"
 
-let hex4 : u32 -> bytes -> u32 / fail string :=
+let hex4 : u32 -> bytes -> u32 / fail string, alloc, fail oom :=
   | at data when at < slice.len data ∧ 3 < slice.len data - at -> (
     let a := hex_nibble data[at];
     let b := hex_nibble data[at + 1];
@@ -291,7 +291,7 @@ let push_utf8 : u32 -> mut (vec u8) -> () / alloc, fail oom, state :=
       put_u8_masked (128 | (cp & 63)) dst
     )
 
-let plain_str_end : u32 -> bytes -> u32 / fail string, diverge :=
+let plain_str_end : u32 -> bytes -> u32 / fail string, diverge, alloc, fail oom :=
   | at data when at < slice.len data -> (
     match data[at] with
       | 34            -> at
@@ -488,7 +488,7 @@ let append_pairs :
   )
   | _ _ _ -> ()
 
-let match_true : u32 -> bytes -> u32 / fail string :=
+let match_true : u32 -> bytes -> u32 / fail string, alloc, fail oom :=
   | at data
     when at < slice.len data
       ∧ 3 < slice.len data - at
@@ -497,7 +497,7 @@ let match_true : u32 -> bytes -> u32 / fail string :=
       ∧ (data[at + 3] = 101) -> at + 4
   | _ _ -> fail_s "invalid JSON: bad literal"
 
-let match_false : u32 -> bytes -> u32 / fail string :=
+let match_false : u32 -> bytes -> u32 / fail string, alloc, fail oom :=
   | at data
     when at < slice.len data
       ∧ 4 < slice.len data - at
@@ -507,7 +507,7 @@ let match_false : u32 -> bytes -> u32 / fail string :=
       ∧ (data[at + 4] = 101) -> at + 5
   | _ _ -> fail_s "invalid JSON: bad literal"
 
-let match_null : u32 -> bytes -> u32 / fail string :=
+let match_null : u32 -> bytes -> u32 / fail string, alloc, fail oom :=
   | at data
     when at < slice.len data
       ∧ 3 < slice.len data - at
@@ -964,7 +964,7 @@ let compile_stages :
       | some tail -> compile_stages compact tail steps pkeys dst
   )
 
-let validate_stages : slice stage -> u32 -> () / fail string :=
+let validate_stages : slice stage -> u32 -> () / fail string, alloc, fail oom :=
   | stages i when i < slice.len stages -> (
     match stages[i] with
       | st_project _ when i + 1 < slice.len stages -> fail_s "projection must be last"
@@ -1089,7 +1089,8 @@ let find_member : str -> ref jdoc -> u32 -> u32 -> option u32 :=
   | _ _ _ _ -> none
 
 let lookup_dom :
-  slice step -> u32 -> u32 -> ref jdoc -> u32 -> option u32 / fail string :=
+  slice step -> u32 -> u32 -> ref jdoc -> u32 ->
+    option u32 / fail string, alloc, fail oom :=
   | _ _ 0 _ node -> some node
   | steps idx left doc node when idx < slice.len steps ∧ node < vec.len doc.nodes -> (
     match ref doc.nodes[node] with
@@ -1996,7 +1997,7 @@ let files :
       files (i + 1) m p
     )
 
-let output_str : ref string -> () / io, fail string :=
+let output_str : ref string -> () / io, fail string, alloc, fail oom :=
   | s -> match host.print s with
     | ok _      -> ()
     | err cause -> fail (host.reason cause)
@@ -2005,10 +2006,10 @@ let cli :
   u32 -> bool -> bool ->
     () / io, alloc, fail oom, fail string, fs.read, state, diverge :=
   | i r c -> match host.argument i with
-    | none     -> fail_s "${usage}"
+    | none     -> fail_s "${usage ()}"
     | some arg -> match string.view arg with
-      | "--help"           -> output_str "${usage}\n"
-      | "-h"               -> output_str "${usage}\n"
+      | "--help"           -> output_str "${usage ()}\n"
+      | "-h"               -> output_str "${usage ()}\n"
       | "-r"               -> cli (i + 1) true c
       | "--raw-output"     -> cli (i + 1) true c
       | "-c"               -> cli (i + 1) r    true
