@@ -1673,129 +1673,143 @@ let pair_eq32 :
     when 256 ≤ slice.len data ∧ 256 ≤ slice.len later -> (
       let a0  := simd.load data[0..32];
       let b0  := simd.load later[0..32];
-      let m0  := simd.or (simd.and (simd.eq a0 v0) (simd.eq b0 v1)) (simd.lt v127 a0);
+      let m0  := simd.and (simd.eq a0 v0) (simd.eq b0 v1);
       let a1  := simd.load data[32..64];
       let b1  := simd.load later[32..64];
-      let m1  := simd.or (simd.and (simd.eq a1 v0) (simd.eq b1 v1)) (simd.lt v127 a1);
+      let m1  := simd.and (simd.eq a1 v0) (simd.eq b1 v1);
       let a2  := simd.load data[64..96];
       let b2  := simd.load later[64..96];
-      let m2  := simd.or (simd.and (simd.eq a2 v0) (simd.eq b2 v1)) (simd.lt v127 a2);
+      let m2  := simd.and (simd.eq a2 v0) (simd.eq b2 v1);
       let a3  := simd.load data[96..128];
       let b3  := simd.load later[96..128];
-      let m3  := simd.or (simd.and (simd.eq a3 v0) (simd.eq b3 v1)) (simd.lt v127 a3);
+      let m3  := simd.and (simd.eq a3 v0) (simd.eq b3 v1);
       let a4  := simd.load data[128..160];
       let b4  := simd.load later[128..160];
-      let m4  := simd.or (simd.and (simd.eq a4 v0) (simd.eq b4 v1)) (simd.lt v127 a4);
+      let m4  := simd.and (simd.eq a4 v0) (simd.eq b4 v1);
       let a5  := simd.load data[160..192];
       let b5  := simd.load later[160..192];
-      let m5  := simd.or (simd.and (simd.eq a5 v0) (simd.eq b5 v1)) (simd.lt v127 a5);
+      let m5  := simd.and (simd.eq a5 v0) (simd.eq b5 v1);
       let a6  := simd.load data[192..224];
       let b6  := simd.load later[192..224];
-      let m6  := simd.or (simd.and (simd.eq a6 v0) (simd.eq b6 v1)) (simd.lt v127 a6);
+      let m6  := simd.and (simd.eq a6 v0) (simd.eq b6 v1);
       let a7  := simd.load data[224..256];
       let b7  := simd.load later[224..256];
-      let m7  := simd.or (simd.and (simd.eq a7 v0) (simd.eq b7 v1)) (simd.lt v127 a7);
-      let any := simd.or (simd.or (simd.or m0 m1) (simd.or m2 m3)) (
-        simd.or (simd.or m4 m5) (simd.or m6 m7)
-      );
+      let m7  := simd.and (simd.eq a7 v0) (simd.eq b7 v1);
+      let all := (((((((a0 | a1) | a2) | a3) | a4) | a5) | a6) | a7);
+      let hi  := simd.lt v127 all;
+      let any := simd.or (
+        simd.or (simd.or (simd.or m0 m1) (simd.or m2 m3)) (
+          simd.or (simd.or m4 m5) (simd.or m6 m7)
+        )
+      ) hi;
       match simd.any any with
         | false ->
           pair_eq32 pf data[256..slice.len data] later[256..slice.len later] (
             i + 256
           ) first second v0 v1 v127
-        | true  -> (
-          match simd.any (simd.or (simd.or m0 m1) (simd.or m2 m3)) with
-            | true  -> (
-              match simd.any (simd.or m0 m1) with
-                | true  -> (
-                  match simd.any m0 with
-                    | true  -> i + pair_in_block first second second data later
-                    | false ->
-                      i
-                        + 32
-                        + pair_in_block first second second data[
-                          32..slice.len data
-                        ] later[32..slice.len later]
-                )
-                | false -> (
-                  match simd.any m2 with
-                    | true  ->
-                      i
-                        + 64
-                        + pair_in_block first second second data[
-                          64..slice.len data
-                        ] later[64..slice.len later]
-                    | false ->
-                      i
-                        + 96
-                        + pair_in_block first second second data[
-                          96..slice.len data
-                        ] later[96..slice.len later]
-                )
-            )
-            | false -> (
-              match simd.any (simd.or m4 m5) with
-                | true  -> (
-                  match simd.any m4 with
-                    | true  ->
-                      i
-                        + 128
-                        + pair_in_block first second second data[
-                          128..slice.len data
-                        ] later[128..slice.len later]
-                    | false ->
-                      i
-                        + 160
-                        + pair_in_block first second second data[
-                          160..slice.len data
-                        ] later[160..slice.len later]
-                )
-                | false -> (
-                  match simd.any m6 with
-                    | true  ->
-                      i
-                        + 192
-                        + pair_in_block first second second data[
-                          192..slice.len data
-                        ] later[192..slice.len later]
-                    | false ->
-                      i
-                        + 224
-                        + pair_in_block first second second data[
-                          224..slice.len data
-                        ] later[224..slice.len later]
-                )
-            )
-        )
+        | true  -> match simd.any hi with
+          | true  -> i + pair_in_block first second second data later
+          | false -> (
+            match simd.any (simd.or (simd.or m0 m1) (simd.or m2 m3)) with
+              | true  -> (
+                match simd.any (simd.or m0 m1) with
+                  | true  -> (
+                    match simd.any m0 with
+                      | true  -> i + pair_in_block first second second data later
+                      | false ->
+                        i
+                          + 32
+                          + pair_in_block first second second data[
+                            32..slice.len data
+                          ] later[32..slice.len later]
+                  )
+                  | false -> (
+                    match simd.any m2 with
+                      | true  ->
+                        i
+                          + 64
+                          + pair_in_block first second second data[
+                            64..slice.len data
+                          ] later[64..slice.len later]
+                      | false ->
+                        i
+                          + 96
+                          + pair_in_block first second second data[
+                            96..slice.len data
+                          ] later[96..slice.len later]
+                  )
+              )
+              | false -> (
+                match simd.any (simd.or m4 m5) with
+                  | true  -> (
+                    match simd.any m4 with
+                      | true  ->
+                        i
+                          + 128
+                          + pair_in_block first second second data[
+                            128..slice.len data
+                          ] later[128..slice.len later]
+                      | false ->
+                        i
+                          + 160
+                          + pair_in_block first second second data[
+                            160..slice.len data
+                          ] later[160..slice.len later]
+                  )
+                  | false -> (
+                    match simd.any m6 with
+                      | true  ->
+                        i
+                          + 192
+                          + pair_in_block first second second data[
+                            192..slice.len data
+                          ] later[192..slice.len later]
+                      | false ->
+                        i
+                          + 224
+                          + pair_in_block first second second data[
+                            224..slice.len data
+                          ] later[224..slice.len later]
+                  )
+              )
+          )
     )
   | pf data later i first second v0 v1 v127
     when 64 ≤ slice.len data ∧ 64 ≤ slice.len later -> (
-      let a0 := simd.load data[0..32];
-      let b0 := simd.load later[0..32];
-      let m0 := simd.or (simd.and (simd.eq a0 v0) (simd.eq b0 v1)) (simd.lt v127 a0);
-      let a1 := simd.load data[32..64];
-      let b1 := simd.load later[32..64];
-      let m1 := simd.or (simd.and (simd.eq a1 v0) (simd.eq b1 v1)) (simd.lt v127 a1);
-      match simd.any (simd.or m0 m1) with
+      let a0  := simd.load data[0..32];
+      let b0  := simd.load later[0..32];
+      let m0  := simd.and (simd.eq a0 v0) (simd.eq b0 v1);
+      let a1  := simd.load data[32..64];
+      let b1  := simd.load later[32..64];
+      let m1  := simd.and (simd.eq a1 v0) (simd.eq b1 v1);
+      let all := (a0 | a1);
+      let hi  := simd.lt v127 all;
+      let any := simd.or (simd.or m0 m1) hi;
+      match simd.any any with
         | false ->
           pair_eq32 pf data[64..slice.len data] later[64..slice.len later] (
             i + 64
           ) first second v0 v1 v127
-        | true  -> match simd.any m0 with
+        | true  -> match simd.any hi with
           | true  -> i + pair_in_block first second second data later
-          | false ->
-            i
-              + 32
-              + pair_in_block first second second data[
-                32..slice.len data
-              ] later[32..slice.len later]
+          | false -> (
+            match simd.any m0 with
+              | true  -> i + pair_in_block first second second data later
+              | false ->
+                i
+                  + 32
+                  + pair_in_block first second second data[
+                    32..slice.len data
+                  ] later[32..slice.len later]
+          )
     )
   | pf data later i first second v0 v1 v127
     when 32 ≤ slice.len data ∧ 32 ≤ slice.len later -> (
       let a0 := simd.load data[0..32];
       let b0 := simd.load later[0..32];
-      let m0 := simd.or (simd.and (simd.eq a0 v0) (simd.eq b0 v1)) (simd.lt v127 a0);
-      match simd.any m0 with
+      let m0 := simd.and (simd.eq a0 v0) (simd.eq b0 v1);
+      let hi := simd.lt v127 a0;
+      match simd.any (simd.or m0 hi) with
         | false ->
           pair_eq32 pf data[32..slice.len data] later[32..slice.len later] (
             i + 32
@@ -1821,129 +1835,143 @@ let pair_eq16 :
     when 128 ≤ slice.len data ∧ 128 ≤ slice.len later -> (
       let a0  := simd.load data[0..16];
       let b0  := simd.load later[0..16];
-      let m0  := simd.or (simd.and (simd.eq a0 v0) (simd.eq b0 v1)) (simd.lt v127 a0);
+      let m0  := simd.and (simd.eq a0 v0) (simd.eq b0 v1);
       let a1  := simd.load data[16..32];
       let b1  := simd.load later[16..32];
-      let m1  := simd.or (simd.and (simd.eq a1 v0) (simd.eq b1 v1)) (simd.lt v127 a1);
+      let m1  := simd.and (simd.eq a1 v0) (simd.eq b1 v1);
       let a2  := simd.load data[32..48];
       let b2  := simd.load later[32..48];
-      let m2  := simd.or (simd.and (simd.eq a2 v0) (simd.eq b2 v1)) (simd.lt v127 a2);
+      let m2  := simd.and (simd.eq a2 v0) (simd.eq b2 v1);
       let a3  := simd.load data[48..64];
       let b3  := simd.load later[48..64];
-      let m3  := simd.or (simd.and (simd.eq a3 v0) (simd.eq b3 v1)) (simd.lt v127 a3);
+      let m3  := simd.and (simd.eq a3 v0) (simd.eq b3 v1);
       let a4  := simd.load data[64..80];
       let b4  := simd.load later[64..80];
-      let m4  := simd.or (simd.and (simd.eq a4 v0) (simd.eq b4 v1)) (simd.lt v127 a4);
+      let m4  := simd.and (simd.eq a4 v0) (simd.eq b4 v1);
       let a5  := simd.load data[80..96];
       let b5  := simd.load later[80..96];
-      let m5  := simd.or (simd.and (simd.eq a5 v0) (simd.eq b5 v1)) (simd.lt v127 a5);
+      let m5  := simd.and (simd.eq a5 v0) (simd.eq b5 v1);
       let a6  := simd.load data[96..112];
       let b6  := simd.load later[96..112];
-      let m6  := simd.or (simd.and (simd.eq a6 v0) (simd.eq b6 v1)) (simd.lt v127 a6);
+      let m6  := simd.and (simd.eq a6 v0) (simd.eq b6 v1);
       let a7  := simd.load data[112..128];
       let b7  := simd.load later[112..128];
-      let m7  := simd.or (simd.and (simd.eq a7 v0) (simd.eq b7 v1)) (simd.lt v127 a7);
-      let any := simd.or (simd.or (simd.or m0 m1) (simd.or m2 m3)) (
-        simd.or (simd.or m4 m5) (simd.or m6 m7)
-      );
+      let m7  := simd.and (simd.eq a7 v0) (simd.eq b7 v1);
+      let all := (((((((a0 | a1) | a2) | a3) | a4) | a5) | a6) | a7);
+      let hi  := simd.lt v127 all;
+      let any := simd.or (
+        simd.or (simd.or (simd.or m0 m1) (simd.or m2 m3)) (
+          simd.or (simd.or m4 m5) (simd.or m6 m7)
+        )
+      ) hi;
       match simd.any any with
         | false ->
           pair_eq16 data[128..slice.len data] later[128..slice.len later] (
             i + 128
           ) first second v0 v1 v127
-        | true  -> (
-          match simd.any (simd.or (simd.or m0 m1) (simd.or m2 m3)) with
-            | true  -> (
-              match simd.any (simd.or m0 m1) with
-                | true  -> (
-                  match simd.any m0 with
-                    | true  -> i + short_pair_eq data later 0 first second
-                    | false ->
-                      i
-                        + 16
-                        + short_pair_eq data[
-                          16..slice.len data
-                        ] later[16..slice.len later] 0 first second
-                )
-                | false -> (
-                  match simd.any m2 with
-                    | true  ->
-                      i
-                        + 32
-                        + short_pair_eq data[
-                          32..slice.len data
-                        ] later[32..slice.len later] 0 first second
-                    | false ->
-                      i
-                        + 48
-                        + short_pair_eq data[
-                          48..slice.len data
-                        ] later[48..slice.len later] 0 first second
-                )
-            )
-            | false -> (
-              match simd.any (simd.or m4 m5) with
-                | true  -> (
-                  match simd.any m4 with
-                    | true  ->
-                      i
-                        + 64
-                        + short_pair_eq data[
-                          64..slice.len data
-                        ] later[64..slice.len later] 0 first second
-                    | false ->
-                      i
-                        + 80
-                        + short_pair_eq data[
-                          80..slice.len data
-                        ] later[80..slice.len later] 0 first second
-                )
-                | false -> (
-                  match simd.any m6 with
-                    | true  ->
-                      i
-                        + 96
-                        + short_pair_eq data[
-                          96..slice.len data
-                        ] later[96..slice.len later] 0 first second
-                    | false ->
-                      i
-                        + 112
-                        + short_pair_eq data[
-                          112..slice.len data
-                        ] later[112..slice.len later] 0 first second
-                )
-            )
-        )
+        | true  -> match simd.any hi with
+          | true  -> i + short_pair_eq data later 0 first second
+          | false -> (
+            match simd.any (simd.or (simd.or m0 m1) (simd.or m2 m3)) with
+              | true  -> (
+                match simd.any (simd.or m0 m1) with
+                  | true  -> (
+                    match simd.any m0 with
+                      | true  -> i + short_pair_eq data later 0 first second
+                      | false ->
+                        i
+                          + 16
+                          + short_pair_eq data[
+                            16..slice.len data
+                          ] later[16..slice.len later] 0 first second
+                  )
+                  | false -> (
+                    match simd.any m2 with
+                      | true  ->
+                        i
+                          + 32
+                          + short_pair_eq data[
+                            32..slice.len data
+                          ] later[32..slice.len later] 0 first second
+                      | false ->
+                        i
+                          + 48
+                          + short_pair_eq data[
+                            48..slice.len data
+                          ] later[48..slice.len later] 0 first second
+                  )
+              )
+              | false -> (
+                match simd.any (simd.or m4 m5) with
+                  | true  -> (
+                    match simd.any m4 with
+                      | true  ->
+                        i
+                          + 64
+                          + short_pair_eq data[
+                            64..slice.len data
+                          ] later[64..slice.len later] 0 first second
+                      | false ->
+                        i
+                          + 80
+                          + short_pair_eq data[
+                            80..slice.len data
+                          ] later[80..slice.len later] 0 first second
+                  )
+                  | false -> (
+                    match simd.any m6 with
+                      | true  ->
+                        i
+                          + 96
+                          + short_pair_eq data[
+                            96..slice.len data
+                          ] later[96..slice.len later] 0 first second
+                      | false ->
+                        i
+                          + 112
+                          + short_pair_eq data[
+                            112..slice.len data
+                          ] later[112..slice.len later] 0 first second
+                  )
+              )
+          )
     )
   | data later i first second v0 v1 v127
     when 32 ≤ slice.len data ∧ 32 ≤ slice.len later -> (
-      let a0 := simd.load data[0..16];
-      let b0 := simd.load later[0..16];
-      let m0 := simd.or (simd.and (simd.eq a0 v0) (simd.eq b0 v1)) (simd.lt v127 a0);
-      let a1 := simd.load data[16..32];
-      let b1 := simd.load later[16..32];
-      let m1 := simd.or (simd.and (simd.eq a1 v0) (simd.eq b1 v1)) (simd.lt v127 a1);
-      match simd.any (simd.or m0 m1) with
+      let a0  := simd.load data[0..16];
+      let b0  := simd.load later[0..16];
+      let m0  := simd.and (simd.eq a0 v0) (simd.eq b0 v1);
+      let a1  := simd.load data[16..32];
+      let b1  := simd.load later[16..32];
+      let m1  := simd.and (simd.eq a1 v0) (simd.eq b1 v1);
+      let all := (a0 | a1);
+      let hi  := simd.lt v127 all;
+      let any := simd.or (simd.or m0 m1) hi;
+      match simd.any any with
         | false ->
           pair_eq16 data[32..slice.len data] later[32..slice.len later] (
             i + 32
           ) first second v0 v1 v127
-        | true  -> match simd.any m0 with
+        | true  -> match simd.any hi with
           | true  -> i + short_pair_eq data later 0 first second
-          | false ->
-            i
-              + 16
-              + short_pair_eq data[
-                16..slice.len data
-              ] later[16..slice.len later] 0 first second
+          | false -> (
+            match simd.any m0 with
+              | true  -> i + short_pair_eq data later 0 first second
+              | false ->
+                i
+                  + 16
+                  + short_pair_eq data[
+                    16..slice.len data
+                  ] later[16..slice.len later] 0 first second
+          )
     )
   | data later i first second v0 v1 v127
     when 16 ≤ slice.len data ∧ 16 ≤ slice.len later -> (
       let a0 := simd.load data[0..16];
       let b0 := simd.load later[0..16];
-      let m0 := simd.or (simd.and (simd.eq a0 v0) (simd.eq b0 v1)) (simd.lt v127 a0);
-      match simd.any m0 with
+      let m0 := simd.and (simd.eq a0 v0) (simd.eq b0 v1);
+      let hi := simd.lt v127 a0;
+      match simd.any (simd.or m0 hi) with
         | false ->
           pair_eq16 data[16..slice.len data] later[16..slice.len later] (
             i + 16
@@ -1957,91 +1985,93 @@ let pair_two32 :
     simd u8 32 -> simd u8 32 -> u32 / diverge :=
   | pf data later i first sa sb v0 va vb v127
     when 128 ≤ slice.len data ∧ 128 ≤ slice.len later -> (
-      let a0 := simd.load data[0..32];
-      let b0 := simd.load later[0..32];
-      let m0 := simd.or (
-        simd.and (simd.eq a0 v0) (simd.or (simd.eq b0 va) (simd.eq b0 vb))
-      ) (simd.lt v127 a0);
-      let a1 := simd.load data[32..64];
-      let b1 := simd.load later[32..64];
-      let m1 := simd.or (
-        simd.and (simd.eq a1 v0) (simd.or (simd.eq b1 va) (simd.eq b1 vb))
-      ) (simd.lt v127 a1);
-      let a2 := simd.load data[64..96];
-      let b2 := simd.load later[64..96];
-      let m2 := simd.or (
-        simd.and (simd.eq a2 v0) (simd.or (simd.eq b2 va) (simd.eq b2 vb))
-      ) (simd.lt v127 a2);
-      let a3 := simd.load data[96..128];
-      let b3 := simd.load later[96..128];
-      let m3 := simd.or (
-        simd.and (simd.eq a3 v0) (simd.or (simd.eq b3 va) (simd.eq b3 vb))
-      ) (simd.lt v127 a3);
-      match simd.any (simd.or (simd.or m0 m1) (simd.or m2 m3)) with
+      let a0  := simd.load data[0..32];
+      let b0  := simd.load later[0..32];
+      let m0  := simd.and (simd.eq a0 v0) (simd.or (simd.eq b0 va) (simd.eq b0 vb));
+      let a1  := simd.load data[32..64];
+      let b1  := simd.load later[32..64];
+      let m1  := simd.and (simd.eq a1 v0) (simd.or (simd.eq b1 va) (simd.eq b1 vb));
+      let a2  := simd.load data[64..96];
+      let b2  := simd.load later[64..96];
+      let m2  := simd.and (simd.eq a2 v0) (simd.or (simd.eq b2 va) (simd.eq b2 vb));
+      let a3  := simd.load data[96..128];
+      let b3  := simd.load later[96..128];
+      let m3  := simd.and (simd.eq a3 v0) (simd.or (simd.eq b3 va) (simd.eq b3 vb));
+      let all := (((a0 | a1) | a2) | a3);
+      let hi  := simd.lt v127 all;
+      let any := simd.or (simd.or (simd.or m0 m1) (simd.or m2 m3)) hi;
+      match simd.any any with
         | false ->
           pair_two32 pf data[128..slice.len data] later[128..slice.len later] (
             i + 128
           ) first sa sb v0 va vb v127
-        | true  -> (
-          match simd.any (simd.or m0 m1) with
-            | true  -> (
-              match simd.any m0 with
-                | true  -> i + pair_in_block first sa sb data later
-                | false ->
-                  i
-                    + 32
-                    + pair_in_block first sa sb data[
-                      32..slice.len data
-                    ] later[32..slice.len later]
-            )
-            | false -> (
-              match simd.any m2 with
-                | true  ->
-                  i
-                    + 64
-                    + pair_in_block first sa sb data[
-                      64..slice.len data
-                    ] later[64..slice.len later]
-                | false ->
-                  i
-                    + 96
-                    + pair_in_block first sa sb data[
-                      96..slice.len data
-                    ] later[96..slice.len later]
-            )
-        )
+        | true  -> match simd.any hi with
+          | true  -> i + pair_in_block first sa sb data later
+          | false -> (
+            match simd.any (simd.or m0 m1) with
+              | true  -> (
+                match simd.any m0 with
+                  | true  -> i + pair_in_block first sa sb data later
+                  | false ->
+                    i
+                      + 32
+                      + pair_in_block first sa sb data[
+                        32..slice.len data
+                      ] later[32..slice.len later]
+              )
+              | false -> (
+                match simd.any m2 with
+                  | true  ->
+                    i
+                      + 64
+                      + pair_in_block first sa sb data[
+                        64..slice.len data
+                      ] later[64..slice.len later]
+                  | false ->
+                    i
+                      + 96
+                      + pair_in_block first sa sb data[
+                        96..slice.len data
+                      ] later[96..slice.len later]
+              )
+          )
     )
   | pf data later i first sa sb v0 va vb v127
     when 64 ≤ slice.len data ∧ 64 ≤ slice.len later -> (
-      let a0 := simd.load data[0..32];
-      let b0 := simd.load later[0..32];
-      let p0 := simd.and (simd.eq a0 v0) (simd.or (simd.eq b0 va) (simd.eq b0 vb));
-      let m0 := simd.or p0 (simd.lt v127 a0);
-      let a1 := simd.load data[32..64];
-      let b1 := simd.load later[32..64];
-      let p1 := simd.and (simd.eq a1 v0) (simd.or (simd.eq b1 va) (simd.eq b1 vb));
-      let m1 := simd.or p1 (simd.lt v127 a1);
-      match simd.any (simd.or m0 m1) with
+      let a0  := simd.load data[0..32];
+      let b0  := simd.load later[0..32];
+      let m0  := simd.and (simd.eq a0 v0) (simd.or (simd.eq b0 va) (simd.eq b0 vb));
+      let a1  := simd.load data[32..64];
+      let b1  := simd.load later[32..64];
+      let m1  := simd.and (simd.eq a1 v0) (simd.or (simd.eq b1 va) (simd.eq b1 vb));
+      let all := (a0 | a1);
+      let hi  := simd.lt v127 all;
+      let any := simd.or (simd.or m0 m1) hi;
+      match simd.any any with
         | false ->
           pair_two32 pf data[64..slice.len data] later[64..slice.len later] (
             i + 64
           ) first sa sb v0 va vb v127
-        | true  -> match simd.any m0 with
+        | true  -> match simd.any hi with
           | true  -> i + pair_in_block first sa sb data later
-          | false ->
-            i
-              + 32
-              + pair_in_block first sa sb data[
-                32..slice.len data
-              ] later[32..slice.len later]
+          | false -> (
+            match simd.any m0 with
+              | true  -> i + pair_in_block first sa sb data later
+              | false ->
+                i
+                  + 32
+                  + pair_in_block first sa sb data[
+                    32..slice.len data
+                  ] later[32..slice.len later]
+          )
     )
   | pf data later i first sa sb v0 va vb v127
     when 32 ≤ slice.len data ∧ 32 ≤ slice.len later -> (
       let a0 := simd.load data[0..32];
       let b0 := simd.load later[0..32];
-      let p0 := simd.and (simd.eq a0 v0) (simd.or (simd.eq b0 va) (simd.eq b0 vb));
-      let m0 := simd.or p0 (simd.lt v127 a0);
-      match simd.any m0 with
+      let m0 := simd.and (simd.eq a0 v0) (simd.or (simd.eq b0 va) (simd.eq b0 vb));
+      let hi := simd.lt v127 a0;
+      match simd.any (simd.or m0 hi) with
         | false ->
           pair_two32 pf data[32..slice.len data] later[32..slice.len later] (
             i + 32
@@ -2055,35 +2085,40 @@ let pair_two16 :
     simd u8 16 -> u32 / diverge :=
   | data later i first sa sb v0 va vb v127
     when 32 ≤ slice.len data ∧ 32 ≤ slice.len later -> (
-      let a0 := simd.load data[0..16];
-      let b0 := simd.load later[0..16];
-      let p0 := simd.and (simd.eq a0 v0) (simd.or (simd.eq b0 va) (simd.eq b0 vb));
-      let m0 := simd.or p0 (simd.lt v127 a0);
-      let a1 := simd.load data[16..32];
-      let b1 := simd.load later[16..32];
-      let p1 := simd.and (simd.eq a1 v0) (simd.or (simd.eq b1 va) (simd.eq b1 vb));
-      let m1 := simd.or p1 (simd.lt v127 a1);
-      match simd.any (simd.or m0 m1) with
+      let a0  := simd.load data[0..16];
+      let b0  := simd.load later[0..16];
+      let m0  := simd.and (simd.eq a0 v0) (simd.or (simd.eq b0 va) (simd.eq b0 vb));
+      let a1  := simd.load data[16..32];
+      let b1  := simd.load later[16..32];
+      let m1  := simd.and (simd.eq a1 v0) (simd.or (simd.eq b1 va) (simd.eq b1 vb));
+      let all := (a0 | a1);
+      let hi  := simd.lt v127 all;
+      let any := simd.or (simd.or m0 m1) hi;
+      match simd.any any with
         | false ->
           pair_two16 data[32..slice.len data] later[32..slice.len later] (
             i + 32
           ) first sa sb v0 va vb v127
-        | true  -> match simd.any m0 with
+        | true  -> match simd.any hi with
           | true  -> i + short_pair_two data later 0 first sa sb
-          | false ->
-            i
-              + 16
-              + short_pair_two data[
-                16..slice.len data
-              ] later[16..slice.len later] 0 first sa sb
+          | false -> (
+            match simd.any m0 with
+              | true  -> i + short_pair_two data later 0 first sa sb
+              | false ->
+                i
+                  + 16
+                  + short_pair_two data[
+                    16..slice.len data
+                  ] later[16..slice.len later] 0 first sa sb
+          )
     )
   | data later i first sa sb v0 va vb v127
     when 16 ≤ slice.len data ∧ 16 ≤ slice.len later -> (
       let a0 := simd.load data[0..16];
       let b0 := simd.load later[0..16];
-      let p0 := simd.and (simd.eq a0 v0) (simd.or (simd.eq b0 va) (simd.eq b0 vb));
-      let m0 := simd.or p0 (simd.lt v127 a0);
-      match simd.any m0 with
+      let m0 := simd.and (simd.eq a0 v0) (simd.or (simd.eq b0 va) (simd.eq b0 vb));
+      let hi := simd.lt v127 a0;
+      match simd.any (simd.or m0 hi) with
         | false ->
           pair_two16 data[16..slice.len data] later[16..slice.len later] (
             i + 16
@@ -2092,8 +2127,6 @@ let pair_two16 :
     )
   | data later i first sa sb _ _ _ _ -> i + short_pair_two data later 0 first sa sb
 
-// Each ASCII byte has one bit per compulsory transition after the
-// literal. Test at most eight positions and leave the rest to the NFA.
 let columns :
   u32 -> u32 -> ref code -> mut (vec u8) -> u32 / alloc, fail oom, state, diverge :=
   | next i c rows when i < 128 -> (
