@@ -10,7 +10,13 @@ let env.core.(
   result.(ok, err, result),
 )
 
-let env.std.(fs, fs.path, host, host.(exit, failure, success), text, text.builder)
+let env.std.(
+  fs,
+  fs.(facts),
+  fs.path, fs.survey, host,
+  host.(exit, failure, success),
+  text, text.builder,
+)
 
 let output_space := arena 1048576
 
@@ -133,27 +139,30 @@ let visit :
 let directory :
   bool -> bool -> ref string -> mut builder.builder ->
     (u64, bool) / alloc, fail oom, io, fs.read, state, diverge :=
-  | summary root name out -> match fs.read_dir name with
-    | err cause -> problem name cause out
-    | ok found  -> (
-      let prefix := path.join "" (string.view name);
-      let total  := fs.entries (child summary (string.view prefix) out) (0, true) found;
-      emit (root ∨ ¬summary) name total out
-    )
+  | summary root name out -> (
+    let prefix := path.join "" (string.view name);
+    match survey.entries (surveyed summary (string.view prefix) out) (0, true) name with
+      | err cause -> problem name cause out
+      | ok total  -> emit (root ∨ ¬summary) name total out
+  )
 
-let child :
-  bool -> str -> mut builder.builder -> (u64, bool) -> fs.file_type -> str ->
+let surveyed :
+  bool -> str -> mut builder.builder -> (u64, bool) -> str ->
+    result facts host.io_error ->
     (u64, bool) / alloc, fail oom, io, fs.read, state, diverge :=
-  | summary prefix out (size, good) fs.directory leaf -> (
-    let name := "${prefix}${leaf}";
-    let (amount, valid) := directory summary false name out;
-    (size + amount, good ∧ valid)
-  )
-  | summary prefix out (size, good) _ leaf -> (
-    let name := "${prefix}${leaf}";
-    let (amount, valid) := visit summary false name out;
-    (size + amount, good ∧ valid)
-  )
+  | summary prefix out (size, good) leaf known -> match known with
+    | err cause -> (
+      let name := "${prefix}${leaf}";
+      let (amount, valid) := problem name cause out;
+      (size + amount, good ∧ valid)
+    )
+    | ok info   -> match info.kind with
+      | fs.directory -> (
+        let name := "${prefix}${leaf}";
+        let (amount, valid) := directory summary false name out;
+        (size + amount, good ∧ valid)
+      )
+      | _            -> (size + info.size, good)
 
 let emit :
   bool -> ref string -> (u64, bool) -> mut builder.builder ->
