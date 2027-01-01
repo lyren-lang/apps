@@ -10,7 +10,10 @@ let env.core.(
   simd.(select_lanes, simd),
   text.(bytes, string),
 )
-let env.std.(fs, host, vec, fmt, num, num.u64, num.u32, text, cpu, cpu.(avx2, has))
+let env.std.(
+  fs, host, vec, fmt, num, num.u64, num.u32, text, cpu,
+  cpu.(avx2, has, sha256),
+)
 
 let initial : array u32 8 := [
   0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
@@ -123,6 +126,80 @@ let blocks :
   )
   | _ _ _ _ -> ()
 
+let sha_compute :
+  has sha256 -> mut (array u32 64) -> simd u32 4 -> simd u32 4 ->
+    (simd u32 4, simd u32 4) / state :=
+  | proof w x y -> (
+    let x0 := x;
+    let y0 := y;
+    let a0 := simd.load w[0..4];
+    let a1 := simd.load w[4..8];
+    let a2 := simd.load w[8..12];
+    let a3 := simd.load w[12..16];
+    let (x1, y1) := cpu.sha256_rounds proof x0 y0 (a0 + simd.load constants[0..4]);
+    let a4 := cpu.sha256_words proof a0 a1 a2 a3;
+    let (x2, y2) := cpu.sha256_rounds proof x1 y1 (a1 + simd.load constants[4..8]);
+    let a5 := cpu.sha256_words proof a1 a2 a3 a4;
+    let (x3, y3) := cpu.sha256_rounds proof x2 y2 (a2 + simd.load constants[8..12]);
+    let a6 := cpu.sha256_words proof a2 a3 a4 a5;
+    let (x4, y4) := cpu.sha256_rounds proof x3 y3 (a3 + simd.load constants[12..16]);
+    let a7 := cpu.sha256_words proof a3 a4 a5 a6;
+    let (x5, y5) := cpu.sha256_rounds proof x4 y4 (a4 + simd.load constants[16..20]);
+    let a8 := cpu.sha256_words proof a4 a5 a6 a7;
+    let (x6, y6) := cpu.sha256_rounds proof x5 y5 (a5 + simd.load constants[20..24]);
+    let a9 := cpu.sha256_words proof a5 a6 a7 a8;
+    let (x7, y7) := cpu.sha256_rounds proof x6 y6 (a6 + simd.load constants[24..28]);
+    let a10 := cpu.sha256_words proof a6 a7 a8 a9;
+    let (x8, y8) := cpu.sha256_rounds proof x7 y7 (a7 + simd.load constants[28..32]);
+    let a11 := cpu.sha256_words proof a7 a8 a9 a10;
+    let (x9, y9) := cpu.sha256_rounds proof x8 y8 (a8 + simd.load constants[32..36]);
+    let a12 := cpu.sha256_words proof a8 a9 a10 a11;
+    let (x10, y10) := cpu.sha256_rounds proof x9 y9 (a9 + simd.load constants[36..40]);
+    let a13 := cpu.sha256_words proof a9 a10 a11 a12;
+    let (x11, y11) := cpu.sha256_rounds proof x10 y10 (
+      a10 + simd.load constants[40..44]
+    );
+    let a14 := cpu.sha256_words proof a10 a11 a12 a13;
+    let (x12, y12) := cpu.sha256_rounds proof x11 y11 (
+      a11 + simd.load constants[44..48]
+    );
+    let a15 := cpu.sha256_words proof a11 a12 a13 a14;
+    let (x13, y13) := cpu.sha256_rounds proof x12 y12 (
+      a12 + simd.load constants[48..52]
+    );
+    let (x14, y14) := cpu.sha256_rounds proof x13 y13 (
+      a13 + simd.load constants[52..56]
+    );
+    let (x15, y15) := cpu.sha256_rounds proof x14 y14 (
+      a14 + simd.load constants[56..60]
+    );
+    let (x16, y16) := cpu.sha256_rounds proof x15 y15 (
+      a15 + simd.load constants[60..64]
+    );
+    (x16, y16)
+  )
+
+let block_sha :
+  has sha256 -> bytes -> u32 -> mut (array u32 8) -> mut (array u32 64) ->
+    () / state, diverge :=
+  | proof data at sum w -> (
+    schedule data at 0 w;
+    let base0 := simd.load sum[0..4];
+    let base1 := simd.load sum[4..8];
+    let (x, y) := sha_compute proof w base0 base1;
+    simd.store (x + base0) sum[0..4];
+    simd.store (y + base1) sum[4..8];
+  )
+
+let blocks_sha :
+  has sha256 -> bytes -> u32 -> mut (array u32 8) -> mut (array u32 64) ->
+    () / state, diverge :=
+  | proof data at sum w when at < slice.len data -> (
+    block_sha proof data at sum w;
+    blocks_sha proof data (at + 64) sum w
+  )
+  | _ _ _ _ _ -> ()
+
 let hex : u32 -> string / alloc, fail oom :=
   | x -> fmt.zeros 8 (fmt.based num.hexadecimal (u64 x))
 
@@ -174,7 +251,31 @@ let consume :
     )
     | ok _ -> consume source size data sum w
 
-let sha256 :
+let consume_sha :
+  has sha256 -> option (ref fs.handle) -> u64 -> mut (vec u8) -> mut (array u32 8) ->
+    mut (array u32 64) ->
+    result string host.io_error / alloc, fail oom, fs.read, io, state, diverge :=
+  | proof source size data sum w when vec.len data = 65536 -> (
+    blocks_sha proof (vec.view data) 0 sum w;
+    vec.truncate 0 data;
+    consume_sha proof source (size + 65536) data sum w
+  )
+  | proof source size data sum w ->
+    match read_more source (65536 - vec.len data) data with
+      | err cause -> err cause
+      | ok 0 -> (
+        let total := size + u64 (vec.len data);
+        match vec.push 128 data with
+          | err _ -> fail (oom ())
+          | ok _  -> (
+            pad data total;
+            blocks_sha proof (vec.view data) 0 sum w;
+            ok (digest sum)
+          )
+      )
+      | ok _ -> consume_sha proof source size data sum w
+
+let sha256_stream :
   option (ref fs.handle) ->
     result string host.io_error / alloc, fail oom, fs.read, io, state, diverge :=
   | source -> (
@@ -186,7 +287,9 @@ let sha256 :
       0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
       0, 0, 0, 0, 0, 0, 0, 0, 0, 0
     ];
-    consume source 0 data sum w
+    match cpu.find sha256 with
+      | some proof -> consume_sha proof source 0 data sum w
+      | none       -> consume source 0 data sum w
   )
 
 // Unroll the seven rounds with local state so the backend keeps the chaining value in registers.
@@ -3561,7 +3664,7 @@ let pop_cv : mut (vec u32) -> option (array u32 8) / state :=
 let hash :
   bool -> option (ref fs.handle) ->
     result string host.io_error / alloc, fail oom, fs.read, io, state, diverge :=
-  | true source  -> sha256 source
+  | true source  -> sha256_stream source
   | false source -> blake3 source
 
 let file_hash :
