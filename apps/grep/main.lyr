@@ -1674,28 +1674,35 @@ let pair_eq32 :
       let a0  := simd.load data[0..32];
       let b0  := simd.load later[0..32];
       let m0  := simd.and (simd.eq a0 v0) (simd.eq b0 v1);
+      let all := a0;
       let a1  := simd.load data[32..64];
       let b1  := simd.load later[32..64];
       let m1  := simd.and (simd.eq a1 v0) (simd.eq b1 v1);
+      let all := all | a1;
       let a2  := simd.load data[64..96];
       let b2  := simd.load later[64..96];
       let m2  := simd.and (simd.eq a2 v0) (simd.eq b2 v1);
+      let all := all | a2;
       let a3  := simd.load data[96..128];
       let b3  := simd.load later[96..128];
       let m3  := simd.and (simd.eq a3 v0) (simd.eq b3 v1);
+      let all := all | a3;
       let a4  := simd.load data[128..160];
       let b4  := simd.load later[128..160];
       let m4  := simd.and (simd.eq a4 v0) (simd.eq b4 v1);
+      let all := all | a4;
       let a5  := simd.load data[160..192];
       let b5  := simd.load later[160..192];
       let m5  := simd.and (simd.eq a5 v0) (simd.eq b5 v1);
+      let all := all | a5;
       let a6  := simd.load data[192..224];
       let b6  := simd.load later[192..224];
       let m6  := simd.and (simd.eq a6 v0) (simd.eq b6 v1);
+      let all := all | a6;
       let a7  := simd.load data[224..256];
       let b7  := simd.load later[224..256];
       let m7  := simd.and (simd.eq a7 v0) (simd.eq b7 v1);
-      let all := (((((((a0 | a1) | a2) | a3) | a4) | a5) | a6) | a7);
+      let all := all | a7;
       let hi  := simd.lt v127 all;
       let any := simd.or (
         simd.or (simd.or (simd.or m0 m1) (simd.or m2 m3)) (
@@ -1779,10 +1786,11 @@ let pair_eq32 :
       let a0  := simd.load data[0..32];
       let b0  := simd.load later[0..32];
       let m0  := simd.and (simd.eq a0 v0) (simd.eq b0 v1);
+      let all := a0;
       let a1  := simd.load data[32..64];
       let b1  := simd.load later[32..64];
       let m1  := simd.and (simd.eq a1 v0) (simd.eq b1 v1);
-      let all := (a0 | a1);
+      let all := all | a1;
       let hi  := simd.lt v127 all;
       let any := simd.or (simd.or m0 m1) hi;
       match simd.any any with
@@ -1836,28 +1844,35 @@ let pair_eq16 :
       let a0  := simd.load data[0..16];
       let b0  := simd.load later[0..16];
       let m0  := simd.and (simd.eq a0 v0) (simd.eq b0 v1);
+      let all := a0;
       let a1  := simd.load data[16..32];
       let b1  := simd.load later[16..32];
       let m1  := simd.and (simd.eq a1 v0) (simd.eq b1 v1);
+      let all := all | a1;
       let a2  := simd.load data[32..48];
       let b2  := simd.load later[32..48];
       let m2  := simd.and (simd.eq a2 v0) (simd.eq b2 v1);
+      let all := all | a2;
       let a3  := simd.load data[48..64];
       let b3  := simd.load later[48..64];
       let m3  := simd.and (simd.eq a3 v0) (simd.eq b3 v1);
+      let all := all | a3;
       let a4  := simd.load data[64..80];
       let b4  := simd.load later[64..80];
       let m4  := simd.and (simd.eq a4 v0) (simd.eq b4 v1);
+      let all := all | a4;
       let a5  := simd.load data[80..96];
       let b5  := simd.load later[80..96];
       let m5  := simd.and (simd.eq a5 v0) (simd.eq b5 v1);
+      let all := all | a5;
       let a6  := simd.load data[96..112];
       let b6  := simd.load later[96..112];
       let m6  := simd.and (simd.eq a6 v0) (simd.eq b6 v1);
+      let all := all | a6;
       let a7  := simd.load data[112..128];
       let b7  := simd.load later[112..128];
       let m7  := simd.and (simd.eq a7 v0) (simd.eq b7 v1);
-      let all := (((((((a0 | a1) | a2) | a3) | a4) | a5) | a6) | a7);
+      let all := all | a7;
       let hi  := simd.lt v127 all;
       let any := simd.or (
         simd.or (simd.or (simd.or m0 m1) (simd.or m2 m3)) (
@@ -1941,10 +1956,11 @@ let pair_eq16 :
       let a0  := simd.load data[0..16];
       let b0  := simd.load later[0..16];
       let m0  := simd.and (simd.eq a0 v0) (simd.eq b0 v1);
+      let all := a0;
       let a1  := simd.load data[16..32];
       let b1  := simd.load later[16..32];
       let m1  := simd.and (simd.eq a1 v0) (simd.eq b1 v1);
-      let all := (a0 | a1);
+      let all := all | a1;
       let hi  := simd.lt v127 all;
       let any := simd.or (simd.or m0 m1) hi;
       match simd.any any with
@@ -1988,16 +2004,19 @@ let pair_two32 :
       let a0  := simd.load data[0..32];
       let b0  := simd.load later[0..32];
       let m0  := simd.and (simd.eq a0 v0) (simd.or (simd.eq b0 va) (simd.eq b0 vb));
+      let all := a0;
       let a1  := simd.load data[32..64];
       let b1  := simd.load later[32..64];
       let m1  := simd.and (simd.eq a1 v0) (simd.or (simd.eq b1 va) (simd.eq b1 vb));
+      let all := all | a1;
       let a2  := simd.load data[64..96];
       let b2  := simd.load later[64..96];
       let m2  := simd.and (simd.eq a2 v0) (simd.or (simd.eq b2 va) (simd.eq b2 vb));
+      let all := all | a2;
       let a3  := simd.load data[96..128];
       let b3  := simd.load later[96..128];
       let m3  := simd.and (simd.eq a3 v0) (simd.or (simd.eq b3 va) (simd.eq b3 vb));
-      let all := (((a0 | a1) | a2) | a3);
+      let all := all | a3;
       let hi  := simd.lt v127 all;
       let any := simd.or (simd.or (simd.or m0 m1) (simd.or m2 m3)) hi;
       match simd.any any with
@@ -2041,10 +2060,11 @@ let pair_two32 :
       let a0  := simd.load data[0..32];
       let b0  := simd.load later[0..32];
       let m0  := simd.and (simd.eq a0 v0) (simd.or (simd.eq b0 va) (simd.eq b0 vb));
+      let all := a0;
       let a1  := simd.load data[32..64];
       let b1  := simd.load later[32..64];
       let m1  := simd.and (simd.eq a1 v0) (simd.or (simd.eq b1 va) (simd.eq b1 vb));
-      let all := (a0 | a1);
+      let all := all | a1;
       let hi  := simd.lt v127 all;
       let any := simd.or (simd.or m0 m1) hi;
       match simd.any any with
@@ -2088,10 +2108,11 @@ let pair_two16 :
       let a0  := simd.load data[0..16];
       let b0  := simd.load later[0..16];
       let m0  := simd.and (simd.eq a0 v0) (simd.or (simd.eq b0 va) (simd.eq b0 vb));
+      let all := a0;
       let a1  := simd.load data[16..32];
       let b1  := simd.load later[16..32];
       let m1  := simd.and (simd.eq a1 v0) (simd.or (simd.eq b1 va) (simd.eq b1 vb));
-      let all := (a0 | a1);
+      let all := all | a1;
       let hi  := simd.lt v127 all;
       let any := simd.or (simd.or m0 m1) hi;
       match simd.any any with
