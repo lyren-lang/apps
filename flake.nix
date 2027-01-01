@@ -1,7 +1,7 @@
 {
   description = "Native Lyren apps and the Blood CLI workloads";
 
-  inputs.lyren.url = "tarball+https://github.com/lyren-lang/lyren/archive/c9c01b47058742710e214fe6074b24a2553d556efcc46774b4e1d4128e026a52.tar.gz";
+  inputs.lyren.url = "tarball+https://github.com/lyren-lang/lyren/archive/229d2692f7005b3bbd453af4acbb333d38dd3b00b40281dea75fac71cefe5b4f.tar.gz";
   inputs.blood-src = {
     url = "tarball+https://codeload.github.com/anomalyco/blood/tar.gz/3f40e349e167a8a4a0abe419c70c60bb938cefe0";
     flake = false;
